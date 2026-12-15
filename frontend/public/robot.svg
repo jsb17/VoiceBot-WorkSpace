@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<title>보이스봇 로봇</title>
+<rect width="64" height="64" rx="16" fill="#a50034"/>
+<path d="M32 13v8" fill="none" stroke="#fff0f5" stroke-width="3" stroke-linecap="round"/>
+<circle cx="32" cy="11" r="4" fill="#ffc6d9"/>
+<rect x="6" y="29" width="8" height="13" rx="4" fill="#ffc6d9"/>
+<rect x="50" y="29" width="8" height="13" rx="4" fill="#ffc6d9"/>
+<rect x="12" y="19" width="40" height="34" rx="13" fill="#fff8fb"/>
+<rect x="18" y="26" width="28" height="20" rx="9" fill="#fbe4ee"/>
+<circle cx="25" cy="33" r="3" fill="#4c2440"/>
+<circle cx="39" cy="33" r="3" fill="#4c2440"/>
+<circle cx="24" cy="32" r=".9" fill="#fff"/>
+<circle cx="38" cy="32" r=".9" fill="#fff"/>
+<ellipse cx="20" cy="39" rx="3" ry="1.7" fill="#f49ab8"/>
+<ellipse cx="44" cy="39" rx="3" ry="1.7" fill="#f49ab8"/>
+<path d="M28 40q4 5 8 0" fill="none" stroke="#a50034" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

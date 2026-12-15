@@ -1,0 +1,169 @@
+"""LAN settings editor. Python standard library only."""
+import argparse
+import hashlib
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import secrets
+import socket
+import threading
+import time
+import mimetypes
+from urllib.parse import urlsplit
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent/"SettingValue"/"backend"))
+from workbook_store import WorkbookRepository, SaveError
+from settings_data import FILENAME
+
+ROOT=Path(__file__).resolve().parent
+REPOSITORY=None
+ALLOWED_HOSTS=set()
+SESSIONS={}
+SESSION_LOCK=threading.Lock()
+
+
+def lan_addresses():
+    try:
+        return sorted({item[4][0] for item in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET) if not item[4][0].startswith('127.')})
+    except OSError:
+        return []
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self,status,value,content_type='application/json; charset=utf-8',extra=None):
+        body=value if isinstance(value,bytes) else json.dumps(value,ensure_ascii=False).encode()
+        self.send_response(status)
+        for key,item in {'Content-Type':content_type,'Content-Length':str(len(body)),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY',**(extra or {})}.items():
+            self.send_header(key,item)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+            pass
+
+    def host_allowed(self):
+        try:
+            host=urlsplit('http://'+self.headers.get('Host',''))
+            return host.hostname in ALLOWED_HOSTS and (host.port or 80)==self.server.server_port
+        except ValueError:
+            return False
+
+    def session(self):
+        try:
+            cookies=SimpleCookie(self.headers.get('Cookie',''))
+            sid=cookies['settings_editor'].value if 'settings_editor' in cookies else None
+        except Exception:
+            sid=None
+        with SESSION_LOCK:
+            value=SESSIONS.get(sid)
+            return (sid,value) if value and value['expires']>time.time() else (None,None)
+
+    def do_GET(self):
+        if not self.host_allowed():
+            self.send(421,{'error':'서버가 안내한 IP 주소 또는 허용된 호스트 이름으로 접속해 주세요.'});return
+        path=urlsplit(self.path).path
+        if path=='/api/services':
+            self.send(200,json.loads((ROOT/'services.json').read_text(encoding='utf-8')));return
+        if path=='/api/check':
+            self.send(200,{'ok':True});return
+        if path.startswith('/setting-value/api/'):
+            path=path.removeprefix('/setting-value')
+        elif path.startswith('/assets/'):
+            asset=(ROOT/'dist'/path.lstrip('/')).resolve()
+            if not asset.is_relative_to((ROOT/'dist/assets').resolve()) or not asset.is_file():
+                self.send(404,{'error':'Not found'});return
+            content_type=mimetypes.guess_type(asset.name)[0] or 'application/octet-stream'
+            if asset.suffix=='.js':content_type='text/javascript'
+            self.send(200,asset.read_bytes(),content_type);return
+        elif path in ('/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions'):
+            self.send(200,(ROOT/'dist/index.html').read_bytes(),'text/html; charset=utf-8');return
+        else:
+            self.send(404,{'error':'Not found'});return
+        if path=='/api/settings':
+            try:
+                self.send(200,REPOSITORY.snapshot())
+            except Exception:
+                self.send(503,{'error':'원본 엑셀을 읽지 못했습니다. 파일 위치와 저장 상태를 확인해 주세요.'})
+        elif path=='/api/session':
+            sid,value=self.session()
+            if value is None:
+                sid=secrets.token_urlsafe(32)
+                value={'csrf':secrets.token_urlsafe(32),'expires':time.time()+43200}
+                with SESSION_LOCK:
+                    for old in [key for key,item in SESSIONS.items() if item['expires']<=time.time()]:
+                        SESSIONS.pop(old,None)
+                    if len(SESSIONS)>=2048:
+                        SESSIONS.pop(next(iter(SESSIONS)))
+                    SESSIONS[sid]=value
+            self.send(200,{'csrf':value['csrf']},extra={'Set-Cookie':f'settings_editor={sid}; Path=/; HttpOnly; SameSite=Strict'})
+        elif path=='/api/check':
+            self.send(200,{'ok':True})
+        else:
+            self.send(404,{'error':'Not found'})
+
+    def do_POST(self):
+        if urlsplit(self.path).path!='/setting-value/api/settings':
+            self.send(404,{'error':'Not found'});return
+        if not self.host_allowed() or self.headers.get('Origin')!='http://'+self.headers.get('Host',''):
+            self.send(403,{'error':'저장 요청의 출처를 확인할 수 없습니다.'});return
+        _,session=self.session()
+        if not session or not secrets.compare_digest(self.headers.get('X-CSRF-Token',''),session['csrf']):
+            self.send(403,{'error':'편집 연결이 만료됐습니다. 페이지를 새로고침해 주세요.'});return
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+            if length<=0 or length>65536 or self.headers.get_content_type()!='application/json':
+                raise SaveError('저장 요청 크기 또는 형식을 확인해 주세요.')
+            payload=json.loads(self.rfile.read(length))
+            self.send(200,REPOSITORY.save(payload))
+        except SaveError as exc:
+            self.send(exc.status,{'error':str(exc)})
+        except (json.JSONDecodeError,UnicodeDecodeError,ValueError):
+            self.send(400,{'error':'저장 요청을 읽을 수 없습니다.'})
+        except Exception:
+            self.send(503,{'error':'엑셀 저장을 완료하지 못했습니다. 파일 경로, 잠금 상태와 쓰기 권한을 확인해 주세요.'})
+
+    def log_message(self,format,*args):
+        if urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session'):
+            print(f'{self.client_address[0]} {self.command} {urlsplit(self.path).path}',flush=True)
+
+
+def main():
+    global REPOSITORY,ALLOWED_HOSTS
+    parser=argparse.ArgumentParser(description='VoiceBot integrated workspace')
+    parser.add_argument('--port',type=int,default=8080)
+    parser.add_argument('--workbook',type=Path)
+    parser.add_argument('--allow-host',action='append',default=[])
+    args=parser.parse_args()
+    config_path=ROOT/'SettingValue'/'data-source.json'
+    config=json.loads(config_path.read_text(encoding='utf-8')) if config_path.exists() else {}
+    path=args.workbook or Path(config.get('workbook_path') or 'db/'+FILENAME)
+    if not path.is_absolute():
+        path=ROOT/'SettingValue'/path
+    REPOSITORY=WorkbookRepository(path,ROOT/'SettingValue'/'db'/'backups')
+    try:
+        REPOSITORY.snapshot()
+    except Exception:
+        parser.exit(1,'Cannot read workbook. Check --workbook or data-source.json.\n')
+    addresses=lan_addresses()
+    ALLOWED_HOSTS={host.lower() for host in ('localhost','127.0.0.1',socket.gethostname(),*addresses,'10.166.102.176',*args.allow_host)}
+    try:
+        server=ThreadingHTTPServer(('0.0.0.0',args.port),Handler)
+    except OSError as exc:
+        parser.exit(1,f'Cannot start server: {exc}\n')
+    print(f'Local: http://localhost:{args.port}',flush=True)
+    for address in addresses:
+        print(f'LAN:   http://{address}:{args.port}',flush=True)
+    print('Workbook: '+str(REPOSITORY.path),flush=True)
+    print('Close the workbook in Excel before saving changes through this website.',flush=True)
+    print('Press Ctrl+C to stop.',flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__=='__main__':
+    main()

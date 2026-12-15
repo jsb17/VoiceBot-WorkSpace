@@ -1,0 +1,22 @@
+[
+  {
+    "id": "setting-value",
+    "name": "환경별 설정값 관리",
+    "directory": "SettingValue",
+    "accent": "#137d62",
+    "menus": [
+      {
+        "path": "current",
+        "name": "현재 설정"
+      },
+      {
+        "path": "history",
+        "name": "변경 이력"
+      },
+      {
+        "path": "definitions",
+        "name": "설정 항목 안내"
+      }
+    ]
+  }
+]
