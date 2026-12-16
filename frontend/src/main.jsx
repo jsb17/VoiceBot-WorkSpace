@@ -4,6 +4,7 @@ import './styles.css';
 import './workspace.css';
 
 const Settings = lazy(()=>import('../../SettingValue/frontend/Settings.jsx'));
+const WORKSPACE_VERSION=__WORKSPACE_VERSION__;
 const screens={current:'현재 설정',history:'변경 이력',definitions:'설정 항목 안내'};
 function App(){
  const [path,setPath]=useState(location.pathname),[expanded,setExpanded]=useState(location.pathname.startsWith('/setting-value'));
@@ -20,7 +21,7 @@ function App(){
     {expanded&&<div id="settings-submenu" className="submenu">{service.menus.map(menu=><a key={menu.path} href={'/'+service.id+'/'+menu.path} aria-current={setting&&screen===menu.path?'page':undefined} onClick={e=>link(e,'/'+service.id+'/'+menu.path)}>{menu.name}</a>)}</div>}
    </div>)}</nav>
   </aside>
-  <div className="workspace"><header className="topbar"><div className="crumb"><a href="/" onClick={e=>link(e,'/')}>보이스봇 통합 워크스페이스</a><strong>{setting?'환경별 설정값 관리 / '+screens[screen]:'워크스페이스'}</strong></div></header>
+  <div className="workspace"><header className="topbar"><div className="crumb"><a href="/" onClick={e=>link(e,'/')}>보이스봇 통합 워크스페이스</a><strong>{setting?'환경별 설정값 관리 / '+screens[screen]:'워크스페이스'}</strong></div>{!setting&&<span className="workspace-version" aria-label={'워크스페이스 버전 '+WORKSPACE_VERSION}>v{WORKSPACE_VERSION}</span>}</header>
    {setting?<Suspense fallback={<main><p role="status">서비스를 불러오는 중입니다.</p></main>}><Settings screen={screen}/></Suspense>:<main className="home-main"><div className="page-head"><div><span className="eyebrow">VOICEBOT WORKSPACE</span><h1>보이스봇 통합 워크스페이스</h1><p className="intro">운영에 필요한 서비스를 한곳에서 이용하세요.</p></div></div><section className="home-services" aria-label="사용 가능한 서비스">{services.map(service=><a className="service-card" href={'/'+service.id+'/current'} key={service.id} onClick={e=>link(e,'/'+service.id+'/current')} style={{'--service-accent':service.accent}}><span className="service-icon" aria-hidden="true">▦</span><h2>{service.name}</h2><p>환경별 현재 설정을 확인하고 변경 이력을 관리합니다.</p><span className="service-open">서비스 열기</span></a>)}</section>{error&&<p role="alert" className="edit-error">{error}</p>}</main>}
   </div>
  </div>;

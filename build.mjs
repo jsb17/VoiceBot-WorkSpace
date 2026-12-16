@@ -12,10 +12,12 @@ const localFiles={name:'local-files',setup(build){
  });
  build.onLoad({filter:/.*/,namespace:'local'},async args=>({contents:await readFile(args.path,'utf8'),loader:args.path.endsWith('.css')?'css':args.path.endsWith('.jsx')?'jsx':'js',resolveDir:path.dirname(args.path)}));
 }};
-await mkdir('dist/assets', {recursive:true});
-await build({plugins:[localFiles],absWorkingDir:process.cwd(),tsconfigRaw:{compilerOptions:{jsx:'react-jsx'}},entryPoints:['./frontend/src/main.jsx'],bundle:true,splitting:true,format:'esm',outdir:'dist/assets',entryNames:'app',chunkNames:'[name]-[hash]',minify:true,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},metafile:true}).then(async result=>{
-  await (await import('node:fs/promises')).writeFile('dist/build-meta.json',JSON.stringify(result.metafile,null,2));
+const workspaceVersion=JSON.parse(await readFile('package.json','utf8')).version;
+const output=process.env.WORKSPACE_BUILD_DIR||'dist';
+await mkdir(path.join(output,'assets'), {recursive:true});
+await build({plugins:[localFiles],absWorkingDir:process.cwd(),tsconfigRaw:{compilerOptions:{jsx:'react-jsx'}},entryPoints:['./frontend/src/main.jsx'],bundle:true,splitting:true,format:'esm',outdir:path.join(output,'assets'),entryNames:'app',chunkNames:'[name]-[hash]',minify:true,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','__WORKSPACE_VERSION__':JSON.stringify(workspaceVersion)},metafile:true}).then(async result=>{
+  await (await import('node:fs/promises')).writeFile(path.join(output,'build-meta.json'),JSON.stringify(result.metafile,null,2));
 });
-await copyFile('frontend/index.html','dist/index.html');
-await copyFile('frontend/public/robot.svg','dist/assets/robot.svg');
+await copyFile('frontend/index.html',path.join(output,'index.html'));
+await copyFile('frontend/public/robot.svg',path.join(output,'assets/robot.svg'));
 console.log('React production build ready: dist/');

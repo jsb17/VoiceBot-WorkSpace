@@ -66,3 +66,6 @@ Desktop.ini
 
 # Backups created by the one-time update script
 .workspace-update-backups/
+
+# Local source watcher state and temporary builds
+.workspace-dev/

@@ -10,6 +10,7 @@ import socket
 import threading
 import time
 import mimetypes
+import os
 from urllib.parse import urlsplit
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent/"SettingValue"/"backend"))
@@ -21,6 +22,17 @@ REPOSITORY=None
 ALLOWED_HOSTS=set()
 SESSIONS={}
 SESSION_LOCK=threading.Lock()
+RELOAD_ENABLED=os.environ.get('VOICEBOT_WORKSPACE_WORKER')=='1'
+RELOAD_INSTANCE=secrets.token_hex(16)
+
+
+def reload_status():
+    try:
+        state=json.loads((ROOT/'.workspace-dev/status.json').read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        state={'version':'initial','building':False,'error':''}
+    return {**state,'version':str(state.get('version',''))+':'+RELOAD_INSTANCE}
+
 
 
 def lan_addresses():
@@ -63,6 +75,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_allowed():
             self.send(421,{'error':'서버가 안내한 IP 주소 또는 허용된 호스트 이름으로 접속해 주세요.'});return
         path=urlsplit(self.path).path
+        if RELOAD_ENABLED and path=='/__workspace/status':
+            self.send(200,reload_status());return
+        if RELOAD_ENABLED and path=='/__workspace/reload.js':
+            script=(ROOT/'dev_reload.js').read_text(encoding='utf-8').replace('__BOOT_VERSION__',json.dumps(reload_status()['version']))
+            self.send(200,script.encode('utf-8'),'text/javascript; charset=utf-8');return
         if path=='/api/services':
             self.send(200,json.loads((ROOT/'services.json').read_text(encoding='utf-8')));return
         if path=='/api/check':
@@ -77,7 +94,10 @@ class Handler(BaseHTTPRequestHandler):
             if asset.suffix=='.js':content_type='text/javascript'
             self.send(200,asset.read_bytes(),content_type);return
         elif path in ('/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions'):
-            self.send(200,(ROOT/'dist/index.html').read_bytes(),'text/html; charset=utf-8');return
+            body=(ROOT/'dist/index.html').read_bytes()
+            if RELOAD_ENABLED:
+                body=body.replace(b'</body>',b'<script defer src="/__workspace/reload.js"></script></body>',1)
+            self.send(200,body,'text/html; charset=utf-8');return
         else:
             self.send(404,{'error':'Not found'});return
         if path=='/api/settings':
@@ -124,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(503,{'error':'엑셀 저장을 완료하지 못했습니다. 파일 경로, 잠금 상태와 쓰기 권한을 확인해 주세요.'})
 
     def log_message(self,format,*args):
-        if urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session'):
+        if urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session','/__workspace/status','/api/check'):
             print(f'{self.client_address[0]} {self.command} {urlsplit(self.path).path}',flush=True)
 
 
@@ -166,4 +186,11 @@ def main():
 
 
 if __name__=='__main__':
-    main()
+    if '--no-reload' in sys.argv:
+        sys.argv.remove('--no-reload')
+        main()
+    elif RELOAD_ENABLED or '--help' in sys.argv or '-h' in sys.argv:
+        main()
+    else:
+        from dev_runtime import run
+        run()
