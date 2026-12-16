@@ -11,9 +11,9 @@ import threading
 import time
 import mimetypes
 import os
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, quote
 import sys
-sys.path.insert(0,str(Path(__file__).resolve().parent/"SettingValue"/"backend"))
+sys.path.insert(0,str(Path(__file__).resolve().parent/"Service"/"SettingValue"/"backend"))
 from workbook_store import WorkbookRepository, SaveError
 from settings_data import FILENAME
 
@@ -105,6 +105,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200,REPOSITORY.snapshot())
             except Exception:
                 self.send(503,{'error':'원본 엑셀을 읽지 못했습니다. 파일 위치와 저장 상태를 확인해 주세요.'})
+        elif path=='/api/workbook':
+            try:
+                filename,raw=REPOSITORY.download()
+                self.send(200,raw,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                          extra={'Content-Disposition':"attachment; filename=\"environment-settings.xlsx\"; filename*=UTF-8''"+quote(filename,safe='')})
+            except Exception:
+                self.send(503,{'error':'엑셀을 다운로드하지 못했습니다. 기준 파일의 위치와 저장 상태를 확인해 주세요.'})
         elif path=='/api/session':
             sid,value=self.session()
             if value is None:
@@ -155,12 +162,12 @@ def main():
     parser.add_argument('--workbook',type=Path)
     parser.add_argument('--allow-host',action='append',default=[])
     args=parser.parse_args()
-    config_path=ROOT/'SettingValue'/'data-source.json'
+    config_path=ROOT/'Service'/'SettingValue'/'data-source.json'
     config=json.loads(config_path.read_text(encoding='utf-8')) if config_path.exists() else {}
     path=args.workbook or Path(config.get('workbook_path') or 'db/'+FILENAME)
     if not path.is_absolute():
-        path=ROOT/'SettingValue'/path
-    REPOSITORY=WorkbookRepository(path,ROOT/'SettingValue'/'db'/'backups')
+        path=ROOT/'Service'/'SettingValue'/path
+    REPOSITORY=WorkbookRepository(path,ROOT/'Service'/'SettingValue'/'db'/'backups')
     try:
         REPOSITORY.snapshot()
     except Exception:

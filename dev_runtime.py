@@ -47,8 +47,9 @@ def fingerprint(paths):
 def sources():
     front = list((ROOT / 'frontend').rglob('*'))
     back = list(ROOT.glob('*.py')) + [ROOT / 'services.json', ROOT / 'dev_reload.js']
-    for directory in ROOT.iterdir():
-        if not directory.is_dir() or directory.name in SKIP or directory.name.startswith('.'):
+    service_root = ROOT / 'Service'
+    for directory in service_root.iterdir() if service_root.is_dir() else []:
+        if not directory.is_dir() or directory.name.startswith('.'):
             continue
         if (directory / 'frontend').is_dir():
             front += list((directory / 'frontend').rglob('*'))

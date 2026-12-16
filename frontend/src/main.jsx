@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import './styles.css';
 import './workspace.css';
 
-const Settings = lazy(()=>import('../../SettingValue/frontend/Settings.jsx'));
+const Settings = lazy(()=>import('../../Service/SettingValue/frontend/Settings.jsx'));
 const WORKSPACE_VERSION=__WORKSPACE_VERSION__;
 const screens={current:'현재 설정',history:'변경 이력',definitions:'설정 항목 안내'};
 function App(){

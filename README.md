@@ -14,6 +14,7 @@
 - 과거 설정 상세 조회 및 직전 기록과의 비교
 - 설정 항목별 기능 및 관리 기준 안내
 - 웹에서 설정 변경 후 기준 엑셀에 이력 한 행 추가
+- 현재 설정·변경 이력 화면의 제목 오른쪽에서 기준 엑셀 다운로드
 - 저장 전 백업, 동시 저장 충돌 및 중복 요청 방지
 - 2초 간격으로 데이터 변경 확인 및 화면 자동 갱신
 
@@ -70,12 +71,12 @@ source .venv/Scripts/activate
 운영 데이터는 Git에 포함하지 않습니다. 기존 기준 엑셀 파일을 아래 위치에 직접 배치하세요. 폴더가 없다면 생성합니다.
 
 ```text
-SettingValue/db/환경별설정값관리_하이텔레서비스.xlsx
+Service/SettingValue/db/환경별설정값관리_하이텔레서비스.xlsx
 ```
 
 기존 파일의 `설정 변경 History`, `설정 항목 정의` 시트와 컬럼 구조를 유지해야 합니다. 빈 엑셀을 새로 만드는 것만으로는 서비스를 실행할 수 없습니다.
 
-기준 파일 위치는 `SettingValue/data-source.json`에서 지정합니다. 상대경로의 기준은 `SettingValue` 폴더입니다.
+기준 파일 위치는 `Service/SettingValue/data-source.json`에서 지정합니다. 상대경로의 기준은 `Service/SettingValue` 폴더입니다.
 
 ```json
 {
@@ -135,13 +136,14 @@ VoiceBotWorkspace/
 │     ├─ main.jsx                    통합 메인·사이드바·URL 이동
 │     ├─ styles.css                  설정 서비스 기본 스타일
 │     └─ workspace.css               공통 레이아웃 및 테마
-├─ SettingValue/
-│  ├─ frontend/Settings.jsx           설정 관리 React 화면
-│  ├─ backend/
-│  │  ├─ settings_data.py             엑셀 읽기
-│  │  └─ workbook_store.py            이력 추가·백업·충돌 검사
-│  ├─ data-source.json                기준 엑셀 경로
-│  └─ db/                            로컬 기준 엑셀 및 백업 (Git 제외)
+├─ Service/                          서비스별 독립 폴더
+│  └─ SettingValue/
+│     ├─ frontend/Settings.jsx        설정 관리 React 화면
+│     ├─ backend/
+│     │  ├─ settings_data.py          엑셀 읽기
+│     │  └─ workbook_store.py         이력 추가·다운로드·백업·충돌 검사
+│     ├─ data-source.json             기준 엑셀 경로
+│     └─ db/                         기준 엑셀 및 backups/ (Git 제외)
 ├─ dist/                             빌드 결과 (Git 제외)
 ├─ build.mjs                         React 빌드 스크립트
 ├─ package.json                      프런트엔드 의존성과 명령
@@ -153,7 +155,7 @@ VoiceBotWorkspace/
 
 - 현재 `db`는 엑셀을 저장하는 폴더이며, 별도 SQL 데이터베이스는 사용하지 않습니다.
 - 웹에서 저장하면 기존 이력은 유지하고 전체 설정값을 담은 행을 끝에 추가합니다.
-- 저장 직전 파일은 `SettingValue/db/backups/`에 자동 백업합니다.
+- 저장 직전 파일은 `Service/SettingValue/db/backups/`에 자동 백업합니다.
 - Excel에서 기준 파일을 열어 둔 경우 웹 저장이 제한됩니다. Excel을 닫고 저장하세요.
 - 다른 사용자의 변경이 감지돼도 편집 중인 입력은 유지합니다. 충돌 시 최신값을 다시 불러온 후 확인하고 저장합니다.
 - 기준 엑셀을 다른 폴더로 복사해도 두 파일 사이에 자동 동기화가 생기지는 않습니다. 사용 중인 서버가 참조하는 기준 파일을 통일하세요.
@@ -163,7 +165,7 @@ VoiceBotWorkspace/
 
 ## 서비스 추가 및 개발
 
-1. 새 서비스 폴더 아래 `frontend/`, `backend/`, `db/`를 구성합니다.
+1. `Service/새서비스명/` 아래 `frontend/`, `backend/`, `db/`를 구성합니다.
 2. `services.json`에 서비스명과 하위 메뉴를 등록합니다.
 3. `frontend/src/main.jsx`에 React 화면의 지연 로딩과 URL 연결을 추가합니다.
 4. `server.py`에 서비스의 화면/API 경로 및 데이터 저장소를 연결합니다.
@@ -188,3 +190,13 @@ VoiceBotWorkspace/
 ## 브라우저 아이콘
 
 귀여운 로봇 SVG 아이콘을 사용합니다. 원본은 `frontend/public/robot.svg`이며, 빌드 시 `dist/assets/robot.svg`로 복사합니다. 아이콘 변경도 기본 자동 반영 모드에서 감지합니다.
+
+## 기준 엑셀 다운로드 및 이력 보관
+
+현재 설정 또는 변경 이력 화면의 ‘환경별 설정값 관리’ 제목 오른쪽에서 **엑셀 다운로드**를 누르면, 서버가 사용하는 기준 엑셀 전체를 내려받습니다. 선택한 환경이나 검색 조건으로 제한하지 않으며 검수기·상용기 이력과 항목 정의 시트가 함께 포함됩니다. 다운로드만으로 서버에 새 이력이나 백업이 생기지 않습니다.
+
+다운로드 API는 `GET /setting-value/api/workbook`입니다. 기준 경로는 `Service/SettingValue/data-source.json`에서 지정합니다. 기본 파일은 `Service/SettingValue/db/환경별설정값관리_하이텔레서비스.xlsx`이며, 실제 저장된 바이트를 원래 파일명으로 전달합니다.
+
+웹에서 값을 저장할 때마다 같은 기준 파일 끝에 이력 한 행을 추가합니다. 기본 파일을 다른 이름으로 계속 생성하지 않습니다. 다만 저장 직전 상태의 엑셀 사본은 `Service/SettingValue/db/backups/`에 시각과 버전 식별자가 붙은 이름으로 남깁니다. 잘못된 변경을 되돌리거나 이전 시점의 파일을 확인하기 위한 사본입니다. 백업은 자동 삭제하지 않으므로 누적됩니다.
+
+이 구조로 이전할 때 기존 `SettingValue` 폴더 전체를 `Service/SettingValue`로 이동합니다. 기존 엑셀·백업은 내용 변경 없이 함께 이동하며, 웹 URL `/setting-value/...`와 서버 실행 명령은 동일합니다. 자동 반영 감시 대상에는 `Service` 아래 각 서비스의 프런트엔드와 백엔드가 포함됩니다.

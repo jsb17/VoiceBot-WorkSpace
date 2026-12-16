@@ -134,6 +134,13 @@ class WorkbookRepository:
         with self.lock:
             return read_workbook_bytes(self.path.read_bytes(),self.path.name)
 
+    def download(self):
+        """Return a complete saved workbook without creating a file or backup."""
+        with self.lock:
+            raw=self.path.read_bytes()
+            read_workbook_bytes(raw,self.path.name)
+            return self.path.name,raw
+
     @contextmanager
     def write_lock(self):
         lock_path=self.path.with_name(self.path.name+'.web.lock')

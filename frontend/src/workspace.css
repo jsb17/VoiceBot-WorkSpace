@@ -9,3 +9,6 @@
 .theme-home .topbar{flex-wrap:nowrap}
 .theme-home .topbar .crumb{min-width:0}
 .workspace-version{display:inline-flex;align-items:center;justify-content:center;margin-left:auto;padding:6px 13px;border-radius:999px;background:var(--lg-red);color:#fff;font-size:14px;line-height:1.5;font-weight:650;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums}
+
+/* Settings workbook download action, aligned with the service title. */
+.excel-download{display:inline-flex;align-self:center;align-items:center;justify-content:center;gap:9px;min-height:44px;white-space:nowrap;color:var(--green);flex-shrink:0}.excel-download svg{fill:none;stroke:currentColor;stroke-width:1.6}.excel-download:disabled{opacity:.6;cursor:wait}.download-error{margin-top:18px}@media(max-width:760px){.excel-download{margin-top:18px}}

@@ -2,7 +2,7 @@
   {
     "id": "setting-value",
     "name": "환경별 설정값 관리",
-    "directory": "SettingValue",
+    "directory": "Service/SettingValue",
     "accent": "#137d62",
     "menus": [
       {
