@@ -1,0 +1,31 @@
+import React,{Suspense,lazy,useEffect,useState} from 'react';
+import './styles.css';
+import './workspace.css';
+import '../../Service/CustomerAIAgentDailyReport/frontend/report.css';
+
+const COMPONENTS={
+ 'setting-value':lazy(()=>import('../../Service/SettingValue/frontend/Settings.jsx')),
+ 'customer-ai-report':lazy(()=>import('../../Service/CustomerAIAgentDailyReport/frontend/DailyReport.jsx'))
+};
+const WORKSPACE_VERSION=__WORKSPACE_VERSION__;
+export default function App(){
+ const [path,setPath]=useState(location.pathname),[expanded,setExpanded]=useState({[location.pathname.split('/')[1]]:true});
+ const [services,setServices]=useState([]),[error,setError]=useState('');
+ useEffect(()=>{const pop=()=>setPath(location.pathname);window.addEventListener('popstate',pop);fetch('/api/services').then(r=>{if(!r.ok)throw Error();return r.json()}).then(setServices).catch(()=>setError('서비스 목록을 불러오지 못했습니다. 새로고침해 주세요.'));return()=>window.removeEventListener('popstate',pop)},[]);
+ const activeId=path.split('/')[1],service=services.find(s=>s.id===activeId),screen=path.split('/')[2]||service?.menus[0]?.path;
+ const Page=COMPONENTS[activeId],screenName=service?.menus.find(m=>m.path===screen)?.name;
+ const navigate=url=>{history.pushState(null,'',url);setPath(url);window.scrollTo(0,0)};
+ const link=(event,url)=>{if(event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();navigate(url)}};
+ useEffect(()=>{document.title=(service?(screenName||service.name)+' | ':'')+'보이스봇 통합 워크스페이스';if(activeId)setExpanded(v=>({...v,[activeId]:true}))},[path,service?.id,screenName]);
+ return <div className={service?.theme||'theme-home'}>
+  <aside className="workspace-sidebar"><a className="brand" href="/" onClick={e=>link(e,'/')}><img className="logo workspace-robot" src="/assets/robot.svg?v=1" alt="" aria-hidden="true"/><div><b>보이스봇</b><small>통합 워크스페이스</small></div></a>
+   <nav className="workspace-nav" aria-label="서비스 메뉴">{services.map(item=><div key={item.id}>
+    <div className={'service-row '+(activeId===item.id?'selected':'')}><a href={'/'+item.id+'/'+item.menus[0].path} onClick={e=>link(e,'/'+item.id+'/'+item.menus[0].path)}>{item.name}</a><button aria-label={item.name+' 하위 메뉴'} aria-expanded={!!expanded[item.id]} aria-controls={'submenu-'+item.id} onClick={()=>setExpanded(v=>({...v,[item.id]:!v[item.id]}))}><span aria-hidden="true">{expanded[item.id]?'⌃':'⌄'}</span></button></div>
+    {expanded[item.id]&&<div id={'submenu-'+item.id} className="submenu">{item.menus.map(menu=><a key={menu.path} href={'/'+item.id+'/'+menu.path} aria-current={activeId===item.id&&screen===menu.path?'page':undefined} onClick={e=>link(e,'/'+item.id+'/'+menu.path)}>{menu.name}</a>)}</div>}
+   </div>)}</nav>
+  </aside>
+  <div className="workspace"><header className="topbar"><div className="crumb"><a href="/" onClick={e=>link(e,'/')}>보이스봇 통합 워크스페이스</a><strong>{service?service.name+' / '+(screenName||''):'워크스페이스'}</strong></div>{!activeId&&<span className="workspace-version" aria-label={'워크스페이스 버전 '+WORKSPACE_VERSION}>v{WORKSPACE_VERSION}</span>}</header>
+   {activeId&&Page?<Suspense fallback={<main><p role="status">서비스를 불러오는 중입니다.</p></main>}><Page key={activeId} screen={screen||'report'}/></Suspense>:<main className="home-main"><div className="page-head"><div><span className="eyebrow">VOICEBOT WORKSPACE</span><h1>보이스봇 통합 워크스페이스</h1><p className="intro">운영에 필요한 서비스를 한곳에서 이용하세요.</p></div></div><section className="home-services" aria-label="사용 가능한 서비스">{services.map(item=><a className="service-card" href={'/'+item.id+'/'+item.menus[0].path} key={item.id} onClick={e=>link(e,'/'+item.id+'/'+item.menus[0].path)} style={{'--service-accent':item.accent}}><span className="service-icon" aria-hidden="true">{item.symbol||'▦'}</span><h2>{item.name}</h2><p>{item.description}</p><span className="service-open">서비스 열기</span></a>)}</section>{error&&<p role="alert" className="edit-error">{error}</p>}</main>}
+  </div>
+ </div>;
+}

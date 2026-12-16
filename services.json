@@ -17,6 +17,36 @@
         "path": "definitions",
         "name": "설정 항목 안내"
       }
+    ],
+    "description": "환경별 현재 설정을 확인하고 변경 이력을 관리합니다.",
+    "theme": "theme-settings",
+    "symbol": "▦"
+  },
+  {
+    "id": "customer-ai-report",
+    "name": "고객 AI Agent 리포트",
+    "directory": "Service/CustomerAIAgentDailyReport",
+    "accent": "#7952a6",
+    "theme": "theme-daily-report",
+    "symbol": "▤",
+    "description": "고객 AI Agent 동향과 타사 대응을 조사하고 일일 리포트를 확인합니다.",
+    "menus": [
+      {
+        "path": "report",
+        "name": "일일 리포트"
+      },
+      {
+        "path": "connection",
+        "name": "API 연결·예약 설정"
+      },
+      {
+        "path": "prompt",
+        "name": "프롬프트 편집"
+      },
+      {
+        "path": "guide",
+        "name": "사용 안내"
+      }
     ]
   }
 ]

@@ -1,0 +1,11 @@
+# Runtime packages pinned to the original working service.
+# Streamlit, PyInstaller and desktop launcher dependencies are excluded.
+openai==2.54.0
+pydantic==2.14.4
+requests==2.34.2
+beautifulsoup4==4.15.0
+ddgs==9.16.1
+filelock==3.32.7
+keyring==25.7.0
+python-docx==1.2.0
+reportlab==4.5.1
