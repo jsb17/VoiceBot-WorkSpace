@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {buildAgentTabs,calendarCells} from '../frontend/reportModel.js';
-import {unreadReport} from '../../../frontend/src/reportNotifications.js';
+import {unreadReport,shouldShowReportToast} from '../../../frontend/src/reportNotifications.js';
 
 const report={agent_catalog:[
  {name:'피클',aliases:['Pickle'],status:'국내 이용 가능',call_confirmed:true},
@@ -23,3 +23,10 @@ assert.equal(unreadReport(notice,{'2026-12-16':'one'}),null);
 assert.equal(unreadReport({...notice,ready:false},{}),null);
 assert.ok(unreadReport({...notice,revision:'two'},{'2026-12-16':'one'}));
 console.log('PASS: named Agent tabs, leap-month calendar and exact-version unread state.');
+
+assert.equal(shouldShowReportToast(notice,{},{}),true);
+assert.equal(shouldShowReportToast(notice,{'2026-12-16':'one'},{}),false);
+assert.equal(shouldShowReportToast(notice,{}, {'2026-12-16':'one'}),false);
+assert.equal(shouldShowReportToast({...notice,ready:false},{},{},true),false);
+assert.equal(shouldShowReportToast({...notice,revision:'two'},{'2026-12-16':'two'},{'2026-12-16':'one'},true),true);
+console.log('PASS: toast deduplication, notification time, and live regeneration while viewing.');
