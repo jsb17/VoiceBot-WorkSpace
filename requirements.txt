@@ -1,1 +1,2 @@
 -r Service/CustomerAIAgentDailyReport/requirements.txt
+-r Service/STTPrivacyGuard/requirements.txt

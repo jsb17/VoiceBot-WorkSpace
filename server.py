@@ -48,11 +48,31 @@ def report_service():
         return REPORT_SERVICE
 
 
+STT_SERVICE=None
+STT_SERVICE_LOCK=threading.Lock()
+def privacy_service():
+    global STT_SERVICE
+    with STT_SERVICE_LOCK:
+        if STT_SERVICE is None:
+            backend=ROOT/'Service'/'STTPrivacyGuard'/'backend'
+            if str(backend) not in sys.path:sys.path.insert(0,str(backend))
+            from stt_api import PrivacyService
+            STT_SERVICE=PrivacyService()
+        return STT_SERVICE
+
+
+_LAN_CACHE=[]
+_LAN_CACHE_UNTIL=0
+_LAN_LOCK=threading.Lock()
 def lan_addresses():
-    try:
-        return sorted({item[4][0] for item in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET) if not item[4][0].startswith('127.')})
-    except OSError:
-        return []
+    global _LAN_CACHE,_LAN_CACHE_UNTIL
+    with _LAN_LOCK:
+        if time.monotonic()<_LAN_CACHE_UNTIL:return list(_LAN_CACHE)
+        try:
+            _LAN_CACHE=sorted({item[4][0] for item in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET) if not item[4][0].startswith('127.')})
+        except OSError:_LAN_CACHE=[]
+        _LAN_CACHE_UNTIL=time.monotonic()+30
+        return list(_LAN_CACHE)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -85,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             return (sid,value) if value and value['expires']>time.time() else (None,None)
 
     def local_client(self):
-        return self.client_address[0] in {'127.0.0.1','::1',*lan_addresses()}
+        return self.client_address[0] in {'127.0.0.1','::1'} or self.client_address[0] in lan_addresses()
 
     def report_failure(self,error):
         try:
@@ -96,6 +116,33 @@ class Handler(BaseHTTPRequestHandler):
         status=getattr(error,'status',503 if isinstance(error,(ModuleNotFoundError,OSError)) else 400)
         self.send(status,{'error':message})
 
+    def privacy_owner(self):
+        try:
+            cookies=SimpleCookie(self.headers.get('Cookie',''))
+            token=cookies['stt_browser'].value if 'stt_browser' in cookies else ''
+        except Exception:token=''
+        if len(token)==64 and all(c in '0123456789abcdef' for c in token):
+            return token,{}
+        token=secrets.token_hex(32)
+        return token,{'Set-Cookie':f'stt_browser={token}; Path=/stt-privacy; HttpOnly; SameSite=Strict; Max-Age=31536000'}
+
+    def privacy_failure(self,error,extra=None):
+        known=isinstance(error,(ValueError,PermissionError))
+        status=getattr(error,'status',403 if isinstance(error,PermissionError) else 400 if known else 503)
+        message=str(error)[:800] if known else '검사 서비스를 처리하지 못했습니다. 서버 패키지·파일 형식·권한을 확인하세요.'
+        self.send(status,{'error':message},extra=extra)
+
+    def send_download(self,path,mime,filename,extra=None):
+        with path.open('rb') as stream:
+            self.send_response(200)
+            headers={'Content-Type':mime,'Content-Length':str(path.stat().st_size),'Cache-Control':'no-store',
+                     'X-Content-Type-Options':'nosniff','Content-Disposition':"attachment; filename=\"stt-result"+path.suffix+"\"; filename*=UTF-8''"+quote(filename,safe=''),**(extra or {})}
+            for name,value in headers.items():self.send_header(name,value)
+            self.end_headers()
+            try:
+                while chunk:=stream.read(1024*1024):self.wfile.write(chunk)
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
+
     def do_GET(self):
         if not self.host_allowed():
             self.send(421,{'error':'서버가 안내한 IP 주소 또는 허용된 호스트 이름으로 접속해 주세요.'});return
@@ -105,6 +152,14 @@ class Handler(BaseHTTPRequestHandler):
         if RELOAD_ENABLED and path=='/__workspace/reload.js':
             script=(ROOT/'dev_reload.js').read_text(encoding='utf-8').replace('__BOOT_VERSION__',json.dumps(reload_status()['version']))
             self.send(200,script.encode('utf-8'),'text/javascript; charset=utf-8');return
+        if path.startswith('/stt-privacy/api/'):
+            owner,headers=self.privacy_owner()
+            try:
+                service=privacy_service();action=path.removeprefix('/stt-privacy/api/');query=parse_qs(urlsplit(self.path).query)
+                if action=='download':self.send_download(*service.download(query,owner),extra=headers)
+                else:self.send(200,service.get(action,query,owner,self.local_client()),extra=headers)
+            except Exception as error:self.privacy_failure(error,headers)
+            return
         if path.startswith('/customer-ai-report/api/'):
             try:
                 service=report_service()
@@ -130,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
             content_type=mimetypes.guess_type(asset.name)[0] or 'application/octet-stream'
             if asset.suffix=='.js':content_type='text/javascript'
             self.send(200,asset.read_bytes(),content_type);return
-        elif path in ('/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions','/customer-ai-report','/customer-ai-report/','/customer-ai-report/report','/customer-ai-report/connection','/customer-ai-report/prompt','/customer-ai-report/guide'):
+        elif path in ('/stt-privacy','/stt-privacy/','/stt-privacy/single','/stt-privacy/batch','/stt-privacy/folder','/stt-privacy/master','/stt-privacy/simulation','/stt-privacy/history','/stt-privacy/help','/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions','/customer-ai-report','/customer-ai-report/','/customer-ai-report/report','/customer-ai-report/connection','/customer-ai-report/prompt','/customer-ai-report/guide'):
             body=(ROOT/'dist/index.html').read_bytes()
             if RELOAD_ENABLED:
                 body=body.replace(b'</body>',b'<script defer src="/__workspace/reload.js"></script></body>',1)
@@ -169,13 +224,29 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         route=urlsplit(self.path).path
         daily=route.startswith('/customer-ai-report/api/')
-        if route!='/setting-value/api/settings' and not daily:
+        privacy=route.startswith('/stt-privacy/api/')
+        if route!='/setting-value/api/settings' and not daily and not privacy:
             self.send(404,{'error':'Not found'});return
         if not self.host_allowed() or self.headers.get('Origin')!='http://'+self.headers.get('Host',''):
             self.send(403,{'error':'저장 요청의 출처를 확인할 수 없습니다.'});return
         _,session=self.session()
         if not session or not secrets.compare_digest(self.headers.get('X-CSRF-Token',''),session['csrf']):
             self.send(403,{'error':'편집 연결이 만료됐습니다. 페이지를 새로고침해 주세요.'});return
+        if privacy:
+            owner,headers=self.privacy_owner()
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                service=privacy_service();action=route.removeprefix('/stt-privacy/api/')
+                if action=='upload':
+                    query=parse_qs(urlsplit(self.path).query)
+                    if self.headers.get_content_type()!='application/octet-stream':raise ValueError('파일 업로드 형식을 확인하세요.')
+                    value=service.upload_file(owner,query.get('id',[''])[0],query.get('name',[''])[0],length,self.rfile)
+                else:
+                    if not 0<length<=524288 or self.headers.get_content_type()!='application/json':raise ValueError('요청 크기 또는 형식을 확인하세요.')
+                    payload=json.loads(self.rfile.read(length));value=service.post(action,payload,owner,self.local_client())
+                self.send(200,value,extra=headers)
+            except Exception as error:self.privacy_failure(error,headers)
+            return
         try:
             length=int(self.headers.get('Content-Length','0'))
             if length<=0 or length>262144 or self.headers.get_content_type()!='application/json':
@@ -194,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
             else:self.send(503,{'error':'엑셀 저장을 완료하지 못했습니다. 파일 경로, 잠금 상태와 쓰기 권한을 확인해 주세요.'})
 
     def log_message(self,format,*args):
-        if urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session','/__workspace/status','/api/check','/api/session','/customer-ai-report/api/status','/customer-ai-report/api/report','/customer-ai-report/api/notifications'):
+        if not urlsplit(self.path).path.startswith('/stt-privacy/api/') and urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session','/__workspace/status','/api/check','/api/session','/customer-ai-report/api/status','/customer-ai-report/api/report','/customer-ai-report/api/notifications'):
             print(f'{self.client_address[0]} {self.command} {urlsplit(self.path).path}',flush=True)
 
 

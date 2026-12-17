@@ -1,0 +1,5 @@
+regex==2026.9.29
+openpyxl==3.1.5
+python-docx==1.2.0
+lxml>=6
+cryptography==49.0.0

@@ -36,5 +36,44 @@
         "name": "일일 리포트"
       }
     ]
+  },
+  {
+    "id": "stt-privacy",
+    "name": "STT 개인 정보 마스킹",
+    "directory": "Service/STTPrivacyGuard",
+    "accent": "#2c70c9",
+    "theme": "theme-stt-privacy",
+    "symbol": "🛡",
+    "description": "상담 STT와 문서의 개인정보를 마스킹하고 수정본과 검토 근거를 확인합니다.",
+    "menus": [
+      {
+        "path": "folder",
+        "name": "폴더 문서 검사"
+      },
+      {
+        "path": "single",
+        "name": "한 건 검사"
+      },
+      {
+        "path": "batch",
+        "name": "템플릿 파일 검사"
+      },
+      {
+        "path": "master",
+        "name": "기준 마스터"
+      },
+      {
+        "path": "simulation",
+        "name": "시뮬레이션"
+      },
+      {
+        "path": "history",
+        "name": "실행 이력"
+      },
+      {
+        "path": "help",
+        "name": "프로그램 안내"
+      }
+    ]
   }
 ]

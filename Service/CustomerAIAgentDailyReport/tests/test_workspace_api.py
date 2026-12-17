@@ -94,7 +94,7 @@ def test_http_shared_service_and_settings_are_both_available(sample,monkeypatch)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     opener=build_opener(ProxyHandler({}));base='http://localhost:'+str(server.server_port)
     try:
-        with opener.open(base+'/api/services') as response:assert len(json.load(response))==2
+        with opener.open(base+'/api/services') as response:assert {'setting-value','customer-ai-report'} <= {item['id'] for item in json.load(response)}
         with opener.open(base+'/customer-ai-report/api/status') as response:
             value=response.read();assert b'private-test-key' not in value
         with opener.open(base+'/setting-value/api/settings') as response:assert json.load(response)['records']
