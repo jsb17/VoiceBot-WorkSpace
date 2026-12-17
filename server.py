@@ -194,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             else:self.send(503,{'error':'엑셀 저장을 완료하지 못했습니다. 파일 경로, 잠금 상태와 쓰기 권한을 확인해 주세요.'})
 
     def log_message(self,format,*args):
-        if urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session','/__workspace/status','/api/check','/api/session','/customer-ai-report/api/status','/customer-ai-report/api/report'):
+        if urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session','/__workspace/status','/api/check','/api/session','/customer-ai-report/api/status','/customer-ai-report/api/report','/customer-ai-report/api/notifications'):
             print(f'{self.client_address[0]} {self.command} {urlsplit(self.path).path}',flush=True)
 
 

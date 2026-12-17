@@ -208,10 +208,11 @@ VoiceBotWorkspace/
 | 화면 | 경로 |
 | --- | --- |
 | 일일 리포트 | `/customer-ai-report/report` |
-| API 연결·예약 설정 | `/customer-ai-report/connection` |
-| 프롬프트 편집 | `/customer-ai-report/prompt` |
-| 사용 안내·브라우저 알림 | `/customer-ai-report/guide` |
 
 전체 서버 실행 전 가상환경에서 `python -m pip install -r requirements.txt`를 실행하세요. 공용 API 키는 서버 PC의 기존 자격 증명 저장소를 사용합니다. 기존 리포트·프롬프트·설정은 새 서비스의 `db`에 이관하며 Git에 포함하지 않습니다. 예약 생성은 API 연결·예약 설정에서 켭니다. 서버가 실행 중이어야 예약 작업이 동작합니다.
 
 고객 AI Agent 서비스에는 연보라색 테마를 적용합니다. 원래 Streamlit 및 EXE의 화면·배포·Windows 작업표시줄 관련 파일은 포함하지 않습니다. 리포트 조회와 상태 갱신은 API 사용료를 발생시키지 않으며, 실제 생성과 연결 확인은 사용자가 명시적으로 요청할 때 호출합니다.
+
+워크스페이스의 서비스 아이콘은 설정 요정과 리포트 편지 그림을 사용합니다. 최신 리포트가 도착하면 메인 카드와 사이드바에 애니메이션 알림이 나타나며, 해당 생성본을 열면 읽음 처리합니다. 리포트 달력은 보관 파일이 있는 날짜만 선택할 수 있고 문서 다운로드는 Word·PDF만 제공합니다.
+
+고객 AI Agent 리포트의 알림·API·프롬프트 설정은 일일 리포트 제목 오른쪽 톱니바퀴에서 변경합니다. 리포트와 생성 이력·작업 상태는 `Service/CustomerAIAgentDailyReport/db/reports.sqlite3`에 저장하며 새 리포트 JSON을 만들지 않습니다. 기존 JSON은 최초 한 번 DB에 가져오고 원본을 보존합니다.

@@ -9,9 +9,12 @@ import json
 from pathlib import Path
 import secrets
 import threading
+import traceback
 from urllib.parse import urlsplit, quote
 
 from customer_ai.config import DEFAULTS, atomic_json, data_dir, get_secret, load_config, now, save_config, schedule_times, set_secret
+from customer_ai import report_db
+from customer_ai.generation_log import event
 from customer_ai.prompts import DEFAULT_PROMPT, load_prompt, save_prompt
 
 CONNECTION = ('provider','endpoint','deployment','api_version','openai_model')
@@ -24,18 +27,18 @@ class ReportError(Exception):
 
 
 def friendly(error):
-    messages = {'AuthenticationError':'API 키 인증에 실패했습니다.',
-                'PermissionDeniedError':'이 배포에 대한 API 사용 권한이 없습니다.',
-                'NotFoundError':'엔드포인트·배포명·API 버전을 확인해 주세요.',
-                'RateLimitError':'API 호출 한도 또는 할당량을 확인해 주세요.',
-                'APITimeoutError':'API 응답 시간이 초과되었습니다.',
-                'APIConnectionError':'API에 연결하지 못했습니다. 서버 PC의 네트워크를 확인해 주세요.',
-                'Timeout':'다른 리포트 생성 작업이 진행 중입니다.'}
+    messages = {'AuthenticationError':'⛔ API 키 인증에 실패했습니다.',
+                'PermissionDeniedError':'⛔ 이 배포에 대한 API 사용 권한이 없습니다.',
+                'NotFoundError':'⛔ 엔드포인트·배포명·API 버전을 확인해 주세요.',
+                'RateLimitError':'⛔ API 호출 한도 또는 할당량을 확인해 주세요.',
+                'APITimeoutError':'⛔ API 응답 시간이 초과되었습니다.',
+                'APIConnectionError':'⛔ API에 연결하지 못했습니다. 서버 PC의 네트워크를 확인해 주세요.',
+                'Timeout':'⛔ 다른 리포트 생성 작업이 진행 중입니다.'}
     if isinstance(error, ModuleNotFoundError):
-        return 'Python 패키지가 필요합니다. 워크스페이스 가상환경에서 pip install -r requirements.txt를 실행해 주세요.'
+        return '⛔ Python 패키지가 필요합니다. 워크스페이스 가상환경에서 pip install -r requirements.txt를 실행해 주세요.'
     if type(error).__name__ in messages:
         return messages[type(error).__name__]
-    return str(error)[:600] if isinstance(error, (ReportError, ValueError)) else '처리하지 못했습니다. API 연결과 서버 로그를 확인해 주세요.'
+    return str(error)[:600] if isinstance(error, (ReportError, ValueError)) else '⛔ 처리하지 못했습니다. API 연결과 서버 로그를 확인해 주세요.'
 
 
 class ReportService:
@@ -50,15 +53,10 @@ class ReportService:
         self.schedule_attempt = None
         self.schedule_day = None
         self.schedule_error = ''
-        previous = data_dir() / 'job.json'
-        if previous.exists():
-            try:
-                self.job = json.loads(previous.read_text(encoding='utf-8'))
-                if self.job.get('status')=='running':
-                    self.job.update(status='failed',error='서버가 재시작되어 작업이 중단됐습니다. 다시 생성해 주세요.')
-                    atomic_json(previous, self.job)
-            except (OSError, ValueError):
-                self.job = {'status':'idle'}
+        self.job = report_db.read_state('job', {'status':'idle'})
+        if self.job.get('status') == 'running':
+            self.job.update(status='failed', error='서버가 재시작되어 작업이 중단됐습니다. 다시 생성해 주세요.')
+            report_db.save_state('job', self.job)
 
     def start_scheduler(self):
         self.thread = threading.Thread(target=self._schedule, daemon=True, name='daily-report-scheduler')
@@ -67,29 +65,13 @@ class ReportService:
     def close(self):
         self.stop.set()
 
-    def report_root(self):
-        folder = data_dir() / 'reports'
-        folder.mkdir(exist_ok=True)
-        return folder
-
     def dates(self):
-        result=[]
-        for path in self.report_root().glob('????-??-??.json'):
-            try: result.append(date.fromisoformat(path.stem).isoformat())
-            except ValueError: pass
-        return sorted(result, reverse=True)
+        return [day for day, _ in report_db.index()]
 
     def read(self, day):
         try: day = date.fromisoformat(day).isoformat()
         except (ValueError,TypeError): raise ReportError('올바른 리포트 날짜를 선택해 주세요.') from None
-        path = self.report_root() / (day + '.json')
-        if not path.exists():
-            return None, None
-        raw=path.read_bytes()
-        value=json.loads(raw)
-        if value.get('date')!=day or not isinstance(value.get('summary'),list):
-            raise ReportError('저장된 리포트의 형식을 확인해 주세요.',503)
-        return value, hashlib.sha256(raw).hexdigest()
+        return report_db.read(day)
 
     def key_state(self, refresh=False):
         if refresh or self.secret_state is None:
@@ -103,20 +85,29 @@ class ReportService:
 
     def status(self, local):
         dates=self.dates()
-        version=hashlib.sha256(''.join(f'{d}:{(self.report_root()/(d+".json")).stat().st_mtime_ns}' for d in dates).encode()).hexdigest()
+        version=hashlib.sha256(json.dumps(report_db.index()).encode()).hexdigest()
         with self.lock: job=dict(self.job)
         return {'today':now().date().isoformat(),'server_time':now().isoformat(),'dates':dates,
                 'reports_revision':version,'settings':self.settings(),'key_saved':self.key_state()['saved'],
                 'key_storage_error':self.key_state()['error'],'can_configure':local,'job':job,
                 'schedule_error':self.schedule_error,'today_revision':self.read(now().date().isoformat())[1]}
 
+    def notifications(self):
+        dates=self.dates()
+        if not dates:return {'latest':None}
+        day=dates[0];report,revision=self.read(day)
+        current=now();today=current.date().isoformat();config=load_config()
+        ready=day<today or day==today and current.strftime('%H:%M')>=config['notify_time']
+        return {'latest':{'date':day,'revision':revision,'title':report['title'],'ready':ready}}
+
     def get(self, path, query, local):
         if path=='status': return self.status(local)
+        if path=='notifications': return self.notifications()
         if path=='report':
             report,digest=self.read(query.get('date',[now().date().isoformat()])[0])
             if report:
                 # Sources remain fully stored for validation/exports; the UI needs citations only.
-                report={**report,'sources':[{k:v for k,v in source.items() if k!='text'} for source in report.get('sources',[])]}
+                report={**report,'collection_notes':report_db.visible_notes(report.get('collection_notes',[])),'sources':[{k:v for k,v in source.items() if k!='text'} for source in report.get('sources',[])]}
             return {'report':report,'revision':digest}
         if path=='prompt': return {'text':load_prompt(),'default_text':DEFAULT_PROMPT}
         raise ReportError('Not found',404)
@@ -124,7 +115,7 @@ class ReportService:
     def export(self, query):
         day=query.get('date',[''])[0]
         extension=query.get('format',[''])[0]
-        if extension not in ('docx','pdf','md'): raise ReportError('지원하지 않는 문서 형식입니다.')
+        if extension not in ('docx','pdf'): raise ReportError('지원하지 않는 문서 형식입니다.')
         value,digest=self.read(day)
         if not value: raise ReportError('해당 날짜의 리포트가 없습니다.',404)
         with self.export_lock:
@@ -132,77 +123,73 @@ class ReportService:
             if key not in self.export_cache:
                 from customer_ai.models import Report
                 report=Report.model_validate(value)
-                if extension=='md':
-                    from customer_ai.storage import to_markdown
-                    content=to_markdown(report).encode('utf-8')
-                else:
-                    from customer_ai.exports import to_docx, to_pdf
-                    content=to_docx(report) if extension=='docx' else to_pdf(report)
+                from customer_ai.exports import to_docx, to_pdf
+                content=to_docx(report) if extension=='docx' else to_pdf(report)
                 if len(self.export_cache)>=12: self.export_cache.pop(next(iter(self.export_cache)))
                 self.export_cache[key]=content
             content=self.export_cache[key]
         filename=f'고객_AI_Agent_리포트_{day}.{extension}'
-        mime={'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','pdf':'application/pdf','md':'text/markdown; charset=utf-8'}[extension]
+        mime={'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','pdf':'application/pdf'}[extension]
         return content,mime,{'Content-Disposition':f'attachment; filename="customer-ai-report-{day}.{extension}"; filename*=UTF-8\'\''+quote(filename,safe='')}
 
     def connection(self, value):
-        if not isinstance(value,dict): raise ReportError('연결 설정을 확인해 주세요.')
+        if not isinstance(value,dict): raise ReportError('⛔ 연결 설정을 확인해 주세요.')
         config=load_config()
         for key in CONNECTION:
             item=value.get(key,config[key])
-            if not isinstance(item,str) or len(item)>1000: raise ReportError('연결 설정 값이 올바르지 않습니다.')
+            if not isinstance(item,str) or len(item)>1000: raise ReportError('⛔ 연결 설정 값이 올바르지 않습니다.')
             config[key]=item.strip()
-        if config['provider'] not in ('azure','openai'): raise ReportError('API 제공자를 확인해 주세요.')
+        if config['provider'] not in ('azure','openai'): raise ReportError('⛔ API 제공자를 확인해 주세요.')
         if config['provider']=='azure':
             parsed=urlsplit(config['endpoint'])
             if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password:
-                raise ReportError('Azure endpoint는 HTTPS 주소로 입력해 주세요.')
-            if not config['deployment'] or not config['api_version']: raise ReportError('배포명과 API 버전을 입력해 주세요.')
-        elif not config['openai_model']: raise ReportError('모델 이름을 입력해 주세요.')
+                raise ReportError('⛔ Azure endpoint는 HTTPS 주소로 입력해 주세요.')
+            if not config['deployment'] or not config['api_version']: raise ReportError('⛔ 배포명과 API 버전을 입력해 주세요.')
+        elif not config['openai_model']: raise ReportError('⛔ 모델 이름을 입력해 주세요.')
         return config
 
     def fingerprint(self, config, key):
         return hashlib.sha256((json.dumps({k:config[k] for k in CONNECTION},sort_keys=True)+key).encode()).hexdigest()
 
     def post(self, path, body, local):
-        if not isinstance(body,dict): raise ReportError('요청 형식을 확인해 주세요.')
+        if not isinstance(body,dict): raise ReportError('⛔ 요청 형식을 확인해 주세요.')
         if path.startswith('connection/') or path=='schedule':
-            if not local: raise ReportError('공용 API 연결과 예약 설정은 서버 PC에서 변경해 주세요.',403)
+            if not local: raise ReportError('⛔ 공용 API 연결과 예약 설정은 서버 PC에서 변경해 주세요.',403)
         if path in ('connection/validate','connection/save'):
             config=self.connection(body.get('settings',{}))
             key=body.get('api_key','')
-            if not isinstance(key,str) or len(key)>4096: raise ReportError('API 키 값을 확인해 주세요.')
+            if not isinstance(key,str) or len(key)>4096: raise ReportError('⛔ API 키 값을 확인해 주세요.')
             key=key.strip() or get_secret()
-            if not key: raise ReportError('API 키를 입력해 주세요.')
+            if not key: raise ReportError('⛔ API 키를 입력해 주세요.')
             digest=self.fingerprint(config,key)
             if path.endswith('validate'):
                 from customer_ai.llm import validate_key
                 validate_key(config,key)
                 self.validation=digest
-                return 200,{'ok':True,'message':'API 연결을 확인했습니다.'}
-            if self.validation!=digest: raise ReportError('변경한 연결 설정으로 먼저 연결 확인을 실행해 주세요.')
+                return 200,{'ok':True,'message':'✅ API가 정상적으로 연결 되었습니다.'}
+            if self.validation!=digest: raise ReportError('⛔ 변경한 연결 설정으로 먼저 연결 확인을 실행해 주세요.')
             if body.get('api_key','').strip(): set_secret(key)
             save_config(config)
             self.key_state(refresh=True)
-            return 200,{'ok':True,'message':'공용 API 연결을 저장했습니다.','status':self.status(local)}
+            return 200,{'ok':True,'message':'✅ API 연결 정보를 저장했습니다.','status':self.status(local)}
         if path=='schedule':
             enabled=body.get('enabled')
-            if not isinstance(enabled,bool): raise ReportError('예약 생성 사용 여부를 확인해 주세요.')
-            if enabled and not get_secret(): raise ReportError('예약 생성 전에 공용 API 키를 저장해 주세요.')
+            if not isinstance(enabled,bool): raise ReportError('⛔ 예약 생성 사용 여부를 확인해 주세요.')
+            if enabled and not get_secret(): raise ReportError('⛔ 예약 생성 전에 공용 API 키를 저장해 주세요.')
             notify,prepare=schedule_times(body.get('notify_time','09:00'))
             config=load_config();config.update(auto_generate_enabled=enabled,notify_time=notify,generate_time=prepare)
             save_config(config)
             return 200,{'ok':True,'status':self.status(local)}
         if path=='prompt':
             text=body.get('text')
-            if not isinstance(text,str): raise ReportError('프롬프트를 입력해 주세요.')
+            if not isinstance(text,str): raise ReportError('⛔ 프롬프트를 입력해 주세요.')
             with self.lock: save_prompt(text)
             return 200,{'ok':True,'text':text.strip()}
         if path=='generate':
             force=body.get('force',True)
-            if not isinstance(force,bool): raise ReportError('생성 요청 형식을 확인해 주세요.')
+            if not isinstance(force,bool): raise ReportError('⛔ 생성 요청 형식을 확인해 주세요.')
             key=get_secret()
-            if not key: raise ReportError('서버 PC에서 공용 API 키를 먼저 저장해 주세요.')
+            if not key: raise ReportError('⛔ 서버 PC에서 공용 API 키를 먼저 저장해 주세요.')
             self.begin(load_config(),key,force)
             return 202,{'ok':True,'job':dict(self.job)}
         raise ReportError('Not found',404)
@@ -212,18 +199,21 @@ class ReportService:
             if self.job.get('status')=='running': raise ReportError('이미 리포트를 생성하고 있습니다.',409)
             self.job={'id':secrets.token_hex(12),'status':'running','started_at':now().isoformat(),
                       'phase':'자료 수집 및 AI 분석 중','date':now().date().isoformat()}
-            atomic_json(data_dir()/'job.json',self.job)
+            report_db.save_state('job',self.job)
+            event('generation_started', job_id=self.job['id'], date=self.job['date'], force=force)
             threading.Thread(target=self._generate,args=(dict(config),key,force),daemon=True,name='daily-report-generation').start()
 
     def _generate(self, config, key, force):
         try:
             from customer_ai.service import build_daily
             report=build_daily(config,key,force=force)
+            event('generation_saved', job_id=self.job['id'], date=str(report.date))
             with self.lock: self.job.update(status='succeeded',date=str(report.date),completed_at=now().isoformat(),phase='저장 완료')
         except Exception as error:
+            event('generation_failed', job_id=self.job['id'], error_type=type(error).__name__, issues=getattr(error,'issues',[]), frames=[{'file':Path(f.filename).name,'line':f.lineno,'function':f.name} for f in traceback.extract_tb(error.__traceback__)[-8:]])
             with self.lock: self.job.update(status='failed',error=friendly(error),completed_at=now().isoformat())
         finally:
-            with self.lock: atomic_json(data_dir()/'job.json',self.job)
+            with self.lock: report_db.save_state('job',self.job)
 
     def tick(self):
         config=load_config()

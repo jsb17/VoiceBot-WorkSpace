@@ -69,41 +69,41 @@ class Report(BaseModel):
         if len(refs) != len(self.sources):
             raise ValueError("중복 출처 ID")
         for section, facts in (("updates", self.updates), ("responses", self.responses)):
-            for f in facts:
+            for fact_index, f in enumerate(facts):
                 if section == "responses" and any(x in f.company.lower().replace(" ", "")
                                                       for x in ("lg전자", "lgelectronics")):
-                    raise ValueError("타사 대응에서 LG전자는 제외해야 합니다")
+                    raise ValueError(f"{section}[{fact_index}]: 타사 대응에서 LG전자는 제외해야 합니다")
                 if f.source_id not in refs:
-                    raise ValueError("존재하지 않는 출처")
+                    raise ValueError(f"{section}[{fact_index}]: 존재하지 않는 출처")
                 source = refs[f.source_id]
                 if section == "updates" and self.discovery_checked:
                     if f.company not in self.eligible_agents or f.company not in source.agent_names:
-                        raise ValueError("통화 대행 기능을 확인한 추적 대상 Agent의 기사만 사용할 수 있습니다")
+                        raise ValueError(f"{section}[{fact_index}]: 통화 대행 기능을 확인한 추적 대상 Agent의 기사만 사용할 수 있습니다")
                     if f.status == "배경":
-                        raise ValueError("최신 기사 없는 에이전트는 최근 소식에서 제외해야 합니다")
+                        raise ValueError(f"{section}[{fact_index}]: 최신 기사 없는 에이전트는 최근 소식에서 제외해야 합니다")
                 normalize = lambda s: " ".join(s.split())
                 if not 8 <= len(f.evidence) <= 160 or normalize(f.evidence) not in normalize(source.text):
-                    raise ValueError("출처 원문에서 확인할 수 없는 근거")
+                    raise ValueError(f"{section}[{fact_index}]: 출처 원문에서 확인할 수 없는 근거")
                 if f.status != "배경":
                     if source.kind != "news" or source.published is None:
-                        raise ValueError("날짜 미확인 출처는 배경으로만 사용해야 합니다")
+                        raise ValueError(f"{section}[{fact_index}]: 날짜 미확인 출처는 배경으로만 사용해야 합니다")
                     if not self.window_start <= source.published <= self.date:
-                        raise ValueError("수집 기간 밖의 소식을 오늘의 뉴스로 사용할 수 없습니다")
-        for r in self.recommendations:
+                        raise ValueError(f"{section}[{fact_index}]: 수집 기간 밖의 소식을 오늘의 뉴스로 사용할 수 없습니다")
+        for idea_index, r in enumerate(self.recommendations):
             if any(i not in refs for i in r.basis_ids):
-                raise ValueError("제언 근거 출처 오류")
+                raise ValueError(f"recommendations[{idea_index}]: 제언 근거 출처 오류")
         if self.policy_version >= 3:
             import re
             if len(self.recommendations) > 2:
                 raise ValueError("시사점은 유의미한 아이디어가 있을 때 최대 2개만 작성해야 합니다")
             news_ids = {f.source_id for f in self.updates}
-            for idea in self.recommendations:
+            for idea_index, idea in enumerate(self.recommendations):
                 if not news_ids.intersection(idea.basis_ids):
-                    raise ValueError("시사점은 최근 소식의 실제 출처에 근거해야 합니다")
+                    raise ValueError(f"recommendations[{idea_index}]: 시사점은 최근 소식의 실제 출처에 근거해야 합니다")
                 if len(idea.action) > 240 or len(idea.voicebot_example) > 120 or len(idea.kpi) > 80:
-                    raise ValueError("시사점은 간략히 작성해야 합니다")
+                    raise ValueError(f"recommendations[{idea_index}]: 시사점은 간략히 작성해야 합니다")
                 if re.search(r"콜백|callback|call\s*back|아웃바운드|outbound|재발신|후속\s*전화|다시\s*(전화|발신)",
                              " ".join((idea.title, idea.action, idea.voicebot_example)), re.I):
-                    raise ValueError("시사점은 현재 인입 통화 내 대응으로 한정해야 합니다")
+                    raise ValueError(f"recommendations[{idea_index}]: 시사점은 현재 인입 통화 내 대응으로 한정해야 합니다")
         return self
 

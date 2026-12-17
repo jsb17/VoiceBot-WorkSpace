@@ -34,18 +34,6 @@
       {
         "path": "report",
         "name": "일일 리포트"
-      },
-      {
-        "path": "connection",
-        "name": "API 연결·예약 설정"
-      },
-      {
-        "path": "prompt",
-        "name": "프롬프트 편집"
-      },
-      {
-        "path": "guide",
-        "name": "사용 안내"
       }
     ]
   }

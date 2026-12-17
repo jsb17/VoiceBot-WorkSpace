@@ -37,15 +37,6 @@ def blocks(report):
                 yield "meta", f"측정 지표: {idea.kpi}", None
             for ref in idea.basis_ids:
                 yield "link", refs[ref].title, str(refs[ref].url)
-    yield "heading", "수집 정보", None
-    for agent in report.agent_catalog:
-        yield "meta", f"{agent.name}: {agent.status}. {agent.note}", None
-        for ref in agent.source_ids[:1]:
-            if ref in refs:
-                yield "link", refs[ref].title, str(refs[ref].url)
-    yield "meta", f"조회 기간: {report.window_start} ~ {report.window_end:%Y-%m-%d %H:%M} KST", None
-    for note in report.collection_notes:
-        yield "meta", note, None
 
 
 def to_docx(report):

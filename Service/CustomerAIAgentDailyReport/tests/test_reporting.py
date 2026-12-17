@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 from pydantic import ValidationError
 from customer_ai.models import Report
-from customer_ai.storage import save_report, read_report, digest, to_markdown
+from customer_ai.storage import save_report, read_report, digest
 
 
 def test_reject_invented_citation(sample):
@@ -55,9 +55,8 @@ def test_immutable_publication_and_local_archive(sample):
     changed = sample.model_copy(update={"title": "changed"})
     with pytest.raises(ValueError, match="덮어쓸"):
         save_report(changed)
-    markdown = to_markdown(restored)
-    assert "https://example.com/news" in markdown
-    assert "AI 분석" in markdown
+    assert restored.sources[0].url == sample.sources[0].url
+    assert restored.recommendations == sample.recommendations
 
 
 def test_metadata_modified_is_not_publication():

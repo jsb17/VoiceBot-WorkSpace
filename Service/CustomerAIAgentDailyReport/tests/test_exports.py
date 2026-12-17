@@ -10,6 +10,8 @@ def test_docx_contains_all_sections_and_clickable_sources(sample):
     value = to_docx(sample)
     doc = Document(BytesIO(value))
     text = "\n".join(p.text for p in doc.paragraphs)
+    assert "수집 정보" not in text
+    assert "조회 기간:" not in text
     assert sample.title in text
     for label, *_ in SECTIONS.values():
         assert label in text
@@ -23,6 +25,8 @@ def test_pdf_korean_text_links_and_page_numbers(sample):
     value = to_pdf(sample)
     pdf = PdfReader(BytesIO(value))
     text = "\n".join(page.extract_text() for page in pdf.pages)
+    assert "수집 정보" not in text
+    assert "조회 기간:" not in text
     assert sample.title in text
     for label, *_ in SECTIONS.values():
         assert label in text

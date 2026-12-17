@@ -24,7 +24,8 @@ def test_generation_uses_saved_prompt_and_records_snapshot(sample, monkeypatch):
     monkeypatch.setattr(llm, "complete", completion)
     result = llm.generate({}, "fake", sample.sources, [], sample.date, "local")
     assert received[0]["content"] == load_prompt()
-    assert received[1]["content"] == OUTPUT_CONTRACT
+    assert received[1]["content"].startswith(OUTPUT_CONTRACT)
+    assert "JSON_SCHEMA:" in received[1]["content"]
     assert result.prompt_text == load_prompt()
     assert result.prompt_hash == prompt_hash(load_prompt())
 
