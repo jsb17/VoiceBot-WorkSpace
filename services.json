@@ -75,5 +75,28 @@
         "name": "프로그램 안내"
       }
     ]
+  },
+  {
+    "id": "quality-monitor",
+    "name": "보이스봇 대화 품질 검수•분석",
+    "directory": "Service/VoiceBotDailyMonitoring",
+    "accent": "#bc7428",
+    "theme": "theme-quality-monitor",
+    "symbol": "◎",
+    "description": "매일 상담 이력을 수집·검수하고 GOOD/BAD 판정과 개선 우선순위를 확인합니다.",
+    "menus": [
+      {
+        "path": "dashboard",
+        "name": "일일 품질 분석"
+      },
+      {
+        "path": "manual",
+        "name": "수동 품질 분석"
+      },
+      {
+        "path": "settings",
+        "name": "연결·예약·기준 설정"
+      }
+    ]
   }
 ]

@@ -53,6 +53,8 @@ class ReportService:
         self.schedule_attempt = None
         self.schedule_day = None
         self.schedule_error = ''
+        from customer_ai.mailer import Mailer
+        self.mailer = Mailer()
         self.job = report_db.read_state('job', {'status':'idle'})
         if self.job.get('status') == 'running':
             self.job.update(status='failed', error='서버가 재시작되어 작업이 중단됐습니다. 다시 생성해 주세요.')
@@ -90,7 +92,7 @@ class ReportService:
         return {'today':now().date().isoformat(),'server_time':now().isoformat(),'dates':dates,
                 'reports_revision':version,'settings':self.settings(),'key_saved':self.key_state()['saved'],
                 'key_storage_error':self.key_state()['error'],'can_configure':local,'job':job,
-                'schedule_error':self.schedule_error,'today_revision':self.read(now().date().isoformat())[1]}
+                'mail':self.mailer.summary(),'schedule_error':self.schedule_error,'today_revision':self.read(now().date().isoformat())[1]}
 
     def notifications(self):
         dates=self.dates()
@@ -101,6 +103,9 @@ class ReportService:
         return {'latest':{'date':day,'revision':revision,'title':report['title'],'ready':ready}}
 
     def get(self, path, query, local):
+        if path=='mail':
+            if not local: raise ReportError('메일 설정은 서버 PC에서 확인해 주세요.',403)
+            return self.mailer.settings()
         if path=='status': return self.status(local)
         if path=='notifications': return self.notifications()
         if path=='report':
@@ -153,6 +158,16 @@ class ReportService:
 
     def post(self, path, body, local):
         if not isinstance(body,dict): raise ReportError('⛔ 요청 형식을 확인해 주세요.')
+        if path=='mail/retry':
+            if not local: raise ReportError('메일 발송 재시도는 서버 PC에서 실행해 주세요.',403)
+            try:self.mailer.retry_failed()
+            except ValueError as error:raise ReportError(str(error)) from None
+            return 202,{'ok':True}
+        if path=='mail':
+            if not local: raise ReportError('메일 설정은 서버 PC에서 변경해 주세요.',403)
+            try: result=self.mailer.save(body)
+            except ValueError as error: raise ReportError(str(error)) from None
+            return 200,result
         if path.startswith('connection/') or path=='schedule':
             if not local: raise ReportError('⛔ 공용 API 연결과 예약 설정은 서버 PC에서 변경해 주세요.',403)
         if path in ('connection/validate','connection/save'):
@@ -217,6 +232,7 @@ class ReportService:
 
     def tick(self):
         config=load_config()
+        self.mailer.start_due(config)
         if not config.get('auto_generate_enabled'): return
         current=now();day=current.date().isoformat()
         if current.strftime('%H:%M')<config['generate_time'] or self.schedule_day==day: return

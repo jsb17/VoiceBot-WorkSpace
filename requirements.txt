@@ -1,2 +1,3 @@
 -r Service/CustomerAIAgentDailyReport/requirements.txt
 -r Service/STTPrivacyGuard/requirements.txt
+-r Service/VoiceBotDailyMonitoring/requirements.txt

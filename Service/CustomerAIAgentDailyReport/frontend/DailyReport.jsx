@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import ReportCalendar from './ReportCalendar.jsx';
+import MailSettings from './MailSettings.jsx';
 import {buildAgentTabs} from './reportModel.js';
 import {markReportRead,useToastPreference} from '../../../frontend/src/reportNotifications.js';
 
@@ -86,8 +87,8 @@ function NotificationSettings({meta,refresh,notifications,setNotifications}){
 }
 function SettingsDialog({initial,close,meta,refresh,notifications,setNotifications}){
  const [tab,setTab]=useState(initial||'notifications');
- const tabs=[['notifications','알림 설정'],['api','API 설정'],['prompt','프롬프트 편집']];
- return <Dialog title="리포트 설정" close={close}><div className="report-settings-popup"><nav role="tablist" aria-label="리포트 설정 메뉴" aria-orientation="vertical">{tabs.map(([id,label])=><button type="button" key={id} id={'settings-tab-'+id} role="tab" aria-controls={'settings-panel-'+id} aria-selected={tab===id} onClick={()=>setTab(id)}>{label}</button>)}</nav><div className="report-settings-content">{tabs.map(([id])=><div key={id} id={'settings-panel-'+id} role="tabpanel" aria-labelledby={'settings-tab-'+id} hidden={tab!==id}>{id==='notifications'?<NotificationSettings meta={meta} refresh={refresh} notifications={notifications} setNotifications={setNotifications}/>:id==='api'?<ApiSettings meta={meta} refresh={refresh}/>:<Prompt/>}</div>)}</div></div></Dialog>;
+ const tabs=[['notifications','알림 설정'],['mail','메일 발송 설정'],['api','API 설정'],['prompt','프롬프트 편집']];
+ return <Dialog title="리포트 설정" close={close}><div className="report-settings-popup"><nav role="tablist" aria-label="리포트 설정 메뉴" aria-orientation="vertical">{tabs.map(([id,label])=><button type="button" key={id} id={'settings-tab-'+id} role="tab" aria-controls={'settings-panel-'+id} aria-selected={tab===id} onClick={()=>setTab(id)}>{label}</button>)}</nav><div className="report-settings-content">{tabs.map(([id])=><div key={id} id={'settings-panel-'+id} role="tabpanel" aria-labelledby={'settings-tab-'+id} hidden={tab!==id}>{id==='notifications'?<NotificationSettings meta={meta} refresh={refresh} notifications={notifications} setNotifications={setNotifications}/>:id==='mail'?<MailSettings meta={meta} api={api} post={post}/>:id==='api'?<ApiSettings meta={meta} refresh={refresh}/>:<Prompt/>}</div>)}</div></div></Dialog>;
 }
 export default function DailyReport({screen,requestedDate,navigationKey}){
  const [meta,setMeta]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(()=>requestedDate||new URLSearchParams(location.search).get('date')||'');

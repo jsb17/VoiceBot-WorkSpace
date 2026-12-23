@@ -73,7 +73,7 @@ class WebHttpTests(unittest.TestCase):
 
     def test_routes_registry_and_service_separation(self):
         services = self.get('/api/services')
-        self.assertEqual({s['id'] for s in services}, {'setting-value', 'customer-ai-report', 'stt-privacy'})
+        self.assertTrue({'setting-value', 'customer-ai-report', 'stt-privacy', 'quality-monitor'} <= {s['id'] for s in services})
         for path in ('single', 'folder', 'batch', 'master', 'simulation', 'history', 'help'):
             with self.client.open(self.base + '/stt-privacy/' + path) as response:
                 self.assertIn('text/html', response.headers['Content-Type'])

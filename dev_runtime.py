@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from urllib.request import build_opener, ProxyHandler
 
 ROOT = Path(__file__).resolve().parent
@@ -17,8 +18,46 @@ STATE = ROOT / '.workspace-dev' / 'status.json'
 SKIP = {'node_modules', '.venv', 'venv', '.git', 'dist', '__pycache__', '.workspace-dev', '.workspace-update-backups'}
 
 
-def atomic_write(path, data):
+class AlreadyRunning(RuntimeError):
+    pass
+
+
+def acquire_watch_lock(path, port=8080):
+    """Acquire without reading a byte range held by another Windows process."""
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lock = path.open('a+b')
+    except PermissionError:
+        raise RuntimeError(f'감시 잠금 파일을 열 수 없습니다: {path}. 현재 Windows 계정의 폴더 쓰기 권한을 확인하세요.') from None
+    if os.name == 'nt':
+        import msvcrt
+        try:
+            # stat does not read the locked byte. Reading here raises Errno 13
+            # before the old duplicate-instance handler could run.
+            if os.fstat(lock.fileno()).st_size == 0:
+                lock.write(b'0')
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            lock.close()
+            if error.errno in (13, 11) or getattr(error, 'winerror', None) in (5, 32, 33, 36):
+                raise AlreadyRunning(f'보이스봇 워크스페이스 서버가 이미 실행 중입니다. http://localhost:{port}/ 에 접속하세요. 기존 서버는 계속 실행하며 이번 중복 실행만 종료합니다.') from None
+            raise
+    return lock
+
+
+def atomic_write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # An external deployment and the watcher can publish identical builds.
+    # Avoid replacing files currently being read when there is no change.
+    try:
+        if path.read_bytes() == data:
+            return
+    except OSError:
+        pass
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.tmp', delete=False) as stream:
@@ -26,10 +65,22 @@ def atomic_write(path, data):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        for attempt in range(12):
+            try:
+                os.replace(temporary, path)
+                return
+            except OSError as error:
+                # Windows scanners/readers can briefly deny replacement. Keep
+                # atomic publication: never delete or truncate the working file.
+                if getattr(error, 'winerror', None) not in (5, 32, 33) or attempt == 11:
+                    raise
+                time.sleep(.2)
     finally:
         if temporary is not None:
-            temporary.unlink(missing_ok=True)
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def fingerprint(paths):
@@ -69,6 +120,8 @@ class Runtime:
     def __init__(self, args):
         self.args = args
         self.child = None
+        self.retry_at = None
+        self.build_failures = 0
         self.version = secrets.token_hex(16)
         self.node = os.environ.get('VOICEBOT_NODE') or shutil.which('node')
         if not self.node:
@@ -89,6 +142,7 @@ class Runtime:
         self.status(building=True)
         print('[watch] Building React...', flush=True)
         process = None
+        phase = '빌드 실행'
         try:
             if not self.node:
                 raise RuntimeError('Node.js not found. Install Node.js or set VOICEBOT_NODE to node.exe.')
@@ -112,18 +166,28 @@ class Runtime:
                     raise RuntimeError('Build did not produce index.html and assets/app.js.')
                 # Publish complete files only after a successful build. Retain old chunks
                 # so browsers on the previous version can finish loading their modules.
+                phase = '화면 파일 교체'
                 for source in sorted((built / 'assets').rglob('*')):
                     if source.is_file():
                         atomic_write(ROOT / 'dist' / source.relative_to(built), source.read_bytes())
                 if (built / 'build-meta.json').is_file():
                     atomic_write(ROOT / 'dist/build-meta.json', (built / 'build-meta.json').read_bytes())
                 atomic_write(ROOT / 'dist/index.html', (built / 'index.html').read_bytes())
+            self.retry_at = None
+            self.build_failures = 0
             self.status(changed=True)
             print('[watch] Build complete. Browsers will update automatically.', flush=True)
             return True
         except Exception as error:
-            self.status(error=str(error))
-            print('[watch] Build failed. Previous working screen retained.\n' + str(error), flush=True)
+            self.build_failures += 1
+            self.retry_at = time.monotonic() + 5 * self.build_failures if self.build_failures <= 3 else None
+            message = f'[{phase}] {error}'
+            try:
+                atomic_write(STATE.parent / 'build-error.log', traceback.format_exc().encode('utf-8'))
+            except OSError:
+                pass
+            self.status(error=message)
+            print('[watch] Build failed. Previous working screen retained.\n' + message, flush=True)
             return False
 
     def stop_worker(self):
@@ -140,12 +204,12 @@ class Runtime:
         self.child = subprocess.Popen([sys.executable, str(ROOT / 'server.py'), *self.args], cwd=ROOT,
                                       env={**os.environ, 'VOICEBOT_WORKSPACE_WORKER': '1'})
         opener = build_opener(ProxyHandler({}))
-        deadline = time.monotonic() + 12
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if self.child.poll() is not None:
                 raise RuntimeError('HTTP worker exited. Check the port and workbook path above.')
             try:
-                with opener.open(f'http://localhost:{self.port}/api/check', timeout=.5) as response:
+                with opener.open(f'http://127.0.0.1:{self.port}/api/check', timeout=.5) as response:
                     if response.status == 200:
                         return
             except OSError:
@@ -157,18 +221,7 @@ class Runtime:
         STATE.parent.mkdir(parents=True, exist_ok=True)
         # Only one supervisor may publish builds in a workspace at a time.
         # A Windows file lock is released by the OS even if the process crashes.
-        lock = (STATE.parent / 'watch.lock').open('a+b')
-        if os.name == 'nt':
-            import msvcrt
-            lock.seek(0)
-            if not lock.read(1):
-                lock.write(b'0'); lock.flush()
-            lock.seek(0)
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError:
-                lock.close()
-                raise RuntimeError('Another watcher is already running in this workspace. Stop it first, or use --no-reload.')
+        lock = acquire_watch_lock(STATE.parent / 'watch.lock', self.port)
         try:
             front, back = sources()
             self.build()
@@ -183,7 +236,9 @@ class Runtime:
                 if next_front != front or next_back != back:
                     time.sleep(.35)
                     next_front, next_back = sources()
-                if next_front != front:
+                if next_front != front or self.retry_at is not None and time.monotonic() >= self.retry_at:
+                    if next_front != front:
+                        self.build_failures = 0
                     front = next_front
                     self.build()
                     built = assets()
@@ -219,6 +274,8 @@ def run():
     runtime = Runtime(sys.argv[1:])
     try:
         runtime.run()
+    except AlreadyRunning as error:
+        print('[watch] ' + str(error), flush=True)
     except KeyboardInterrupt:
         pass
     except Exception as error:

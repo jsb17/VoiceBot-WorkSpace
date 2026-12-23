@@ -61,6 +61,19 @@ def privacy_service():
         return STT_SERVICE
 
 
+QUALITY_SERVICE=None
+QUALITY_SERVICE_LOCK=threading.Lock()
+def quality_service():
+    global QUALITY_SERVICE
+    with QUALITY_SERVICE_LOCK:
+        if QUALITY_SERVICE is None:
+            backend=ROOT/'Service'/'VoiceBotDailyMonitoring'/'backend'
+            if str(backend) not in sys.path:sys.path.insert(0,str(backend))
+            from quality_api import QualityService
+            QUALITY_SERVICE=QualityService()
+        return QUALITY_SERVICE
+
+
 _LAN_CACHE=[]
 _LAN_CACHE_UNTIL=0
 _LAN_LOCK=threading.Lock()
@@ -107,6 +120,9 @@ class Handler(BaseHTTPRequestHandler):
     def local_client(self):
         return self.client_address[0] in {'127.0.0.1','::1'} or self.client_address[0] in lan_addresses()
 
+    def credentials_local(self):
+        return self.client_address[0] in {'127.0.0.1','::1'} and urlsplit('http://'+self.headers.get('Host','')).hostname in {'localhost','127.0.0.1','::1'}
+
     def report_failure(self,error):
         try:
             from report_api import friendly
@@ -152,6 +168,14 @@ class Handler(BaseHTTPRequestHandler):
         if RELOAD_ENABLED and path=='/__workspace/reload.js':
             script=(ROOT/'dev_reload.js').read_text(encoding='utf-8').replace('__BOOT_VERSION__',json.dumps(reload_status()['version']))
             self.send(200,script.encode('utf-8'),'text/javascript; charset=utf-8');return
+        if path.startswith('/quality-monitor/api/'):
+            try:
+                service=quality_service();action=path.removeprefix('/quality-monitor/api/');query=parse_qs(urlsplit(self.path).query)
+                if action=='credentials' and not self.credentials_local():raise PermissionError('로그인 정보는 서버 PC의 http://localhost:8080 화면에서만 확인·저장할 수 있습니다.')
+                if action=='download':self.send_download(*service.download(query))
+                else:self.send(200,service.get(action,query,self.local_client()))
+            except Exception as error:self.privacy_failure(error)
+            return
         if path.startswith('/stt-privacy/api/'):
             owner,headers=self.privacy_owner()
             try:
@@ -185,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
             content_type=mimetypes.guess_type(asset.name)[0] or 'application/octet-stream'
             if asset.suffix=='.js':content_type='text/javascript'
             self.send(200,asset.read_bytes(),content_type);return
-        elif path in ('/stt-privacy','/stt-privacy/','/stt-privacy/single','/stt-privacy/batch','/stt-privacy/folder','/stt-privacy/master','/stt-privacy/simulation','/stt-privacy/history','/stt-privacy/help','/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions','/customer-ai-report','/customer-ai-report/','/customer-ai-report/report','/customer-ai-report/connection','/customer-ai-report/prompt','/customer-ai-report/guide'):
+        elif path in ('/quality-monitor','/quality-monitor/','/quality-monitor/dashboard','/quality-monitor/runs','/quality-monitor/manual','/quality-monitor/settings','/stt-privacy','/stt-privacy/','/stt-privacy/single','/stt-privacy/batch','/stt-privacy/folder','/stt-privacy/master','/stt-privacy/simulation','/stt-privacy/history','/stt-privacy/help','/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions','/customer-ai-report','/customer-ai-report/','/customer-ai-report/report','/customer-ai-report/connection','/customer-ai-report/prompt','/customer-ai-report/guide'):
             body=(ROOT/'dist/index.html').read_bytes()
             if RELOAD_ENABLED:
                 body=body.replace(b'</body>',b'<script defer src="/__workspace/reload.js"></script></body>',1)
@@ -225,13 +249,29 @@ class Handler(BaseHTTPRequestHandler):
         route=urlsplit(self.path).path
         daily=route.startswith('/customer-ai-report/api/')
         privacy=route.startswith('/stt-privacy/api/')
-        if route!='/setting-value/api/settings' and not daily and not privacy:
+        quality=route.startswith('/quality-monitor/api/')
+        if route!='/setting-value/api/settings' and not daily and not privacy and not quality:
             self.send(404,{'error':'Not found'});return
         if not self.host_allowed() or self.headers.get('Origin')!='http://'+self.headers.get('Host',''):
             self.send(403,{'error':'저장 요청의 출처를 확인할 수 없습니다.'});return
         _,session=self.session()
         if not session or not secrets.compare_digest(self.headers.get('X-CSRF-Token',''),session['csrf']):
             self.send(403,{'error':'편집 연결이 만료됐습니다. 페이지를 새로고침해 주세요.'});return
+        if quality:
+            try:
+                service=quality_service();action=route.removeprefix('/quality-monitor/api/');length=int(self.headers.get('Content-Length','0'))
+                if action.startswith('credentials') and not self.credentials_local():raise PermissionError('로그인 정보는 서버 PC의 http://localhost:8080 화면에서만 확인·저장할 수 있습니다.')
+                if action in ('import','import-aicc'):
+                    if not self.local_client():raise PermissionError('원본 업로드는 서버 PC에서 진행하세요.')
+                    if self.headers.get_content_type()!='application/octet-stream':raise ValueError('XLSX 업로드 형식을 확인하세요.')
+                    query=parse_qs(urlsplit(self.path).query)
+                    result=service.import_aicc(query.get('id',[''])[0],length,self.rfile) if action=='import-aicc' else service.import_file(query.get('day',[''])[0],query.get('version',[''])[0],length,self.rfile)
+                else:
+                    if not 0<length<=524288 or self.headers.get_content_type()!='application/json':raise ValueError('요청 크기 또는 형식을 확인하세요.')
+                    result=service.post(action,json.loads(self.rfile.read(length)),self.local_client())
+                self.send(200,result)
+            except Exception as error:self.privacy_failure(error)
+            return
         if privacy:
             owner,headers=self.privacy_owner()
             try:
@@ -265,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             else:self.send(503,{'error':'엑셀 저장을 완료하지 못했습니다. 파일 경로, 잠금 상태와 쓰기 권한을 확인해 주세요.'})
 
     def log_message(self,format,*args):
-        if not urlsplit(self.path).path.startswith('/stt-privacy/api/') and urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session','/__workspace/status','/api/check','/api/session','/customer-ai-report/api/status','/customer-ai-report/api/report','/customer-ai-report/api/notifications'):
+        if not urlsplit(self.path).path.startswith(('/stt-privacy/api/','/quality-monitor/api/')) and urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session','/__workspace/status','/api/check','/api/session','/customer-ai-report/api/status','/customer-ai-report/api/report','/customer-ai-report/api/notifications'):
             print(f'{self.client_address[0]} {self.command} {urlsplit(self.path).path}',flush=True)
 
 
@@ -294,6 +334,8 @@ def main():
         parser.exit(1,f'Cannot start server: {exc}\n')
     try:report_service().start_scheduler()
     except Exception as error:print('Daily report scheduler unavailable: '+type(error).__name__,flush=True)
+    try:quality_service().start_scheduler()
+    except Exception as error:print('Quality scheduler unavailable: '+type(error).__name__,flush=True)
     print(f'Local: http://localhost:{args.port}',flush=True)
     for address in addresses:
         print(f'LAN:   http://{address}:{args.port}',flush=True)
@@ -307,6 +349,7 @@ def main():
     finally:
         server.server_close()
         if REPORT_SERVICE is not None:REPORT_SERVICE.close()
+        if QUALITY_SERVICE is not None:QUALITY_SERVICE.close()
 
 
 if __name__=='__main__':

@@ -83,8 +83,10 @@ def save_config(value):
 
 
 def get_secret(name="llm"):
-    if os.getenv("VOICEBOT_DAILY_REPORT_API_KEY"):
+    if name == "llm" and os.getenv("VOICEBOT_DAILY_REPORT_API_KEY"):
         return os.environ["VOICEBOT_DAILY_REPORT_API_KEY"]
+    if name == "smtp" and os.getenv("VOICEBOT_REPORT_SMTP_PASSWORD"):
+        return os.environ["VOICEBOT_REPORT_SMTP_PASSWORD"]
     import keyring
     return keyring.get_password(APP_NAME, name) or ""
 
