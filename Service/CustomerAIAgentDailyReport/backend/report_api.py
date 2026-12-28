@@ -22,7 +22,7 @@ CONNECTION = ('provider','endpoint','deployment','api_version','openai_model')
 
 class ReportError(Exception):
     def __init__(self, message, status=400):
-        super().__init__(message)
+        super().__init__('⛔ '+str(message).removeprefix('⛔').strip())
         self.status = status
 
 
@@ -38,7 +38,7 @@ def friendly(error):
         return '⛔ Python 패키지가 필요합니다. 워크스페이스 가상환경에서 pip install -r requirements.txt를 실행해 주세요.'
     if type(error).__name__ in messages:
         return messages[type(error).__name__]
-    return str(error)[:600] if isinstance(error, (ReportError, ValueError)) else '⛔ 처리하지 못했습니다. API 연결과 서버 로그를 확인해 주세요.'
+    return '⛔ '+str(error).removeprefix('⛔').strip()[:600] if isinstance(error, (ReportError, ValueError)) else '⛔ 처리하지 못했습니다. API 연결과 서버 로그를 확인해 주세요.'
 
 
 class ReportService:
@@ -92,7 +92,7 @@ class ReportService:
         return {'today':now().date().isoformat(),'server_time':now().isoformat(),'dates':dates,
                 'reports_revision':version,'settings':self.settings(),'key_saved':self.key_state()['saved'],
                 'key_storage_error':self.key_state()['error'],'can_configure':local,'job':job,
-                'mail':self.mailer.summary(),'schedule_error':self.schedule_error,'today_revision':self.read(now().date().isoformat())[1]}
+                'mail_provider':'naver','test_mail_summary_ready':True,'mail_content_version':2,'mail':self.mailer.summary(),'schedule_error':self.schedule_error,'today_revision':self.read(now().date().isoformat())[1]}
 
     def notifications(self):
         dates=self.dates()
@@ -104,10 +104,16 @@ class ReportService:
 
     def get(self, path, query, local):
         if path=='mail':
-            if not local: raise ReportError('메일 설정은 서버 PC에서 확인해 주세요.',403)
-            return self.mailer.settings()
+            return self.mailer.settings() if local else self.mailer.public_settings()
         if path=='status': return self.status(local)
         if path=='notifications': return self.notifications()
+        if path=='audience':
+            from customer_ai.audience import history
+            day=query.get('date',[now().date().isoformat()])[0]
+            try:date.fromisoformat(day);days=int(query.get('days',['90'])[0])
+            except (TypeError,ValueError):raise ReportError('지표 조회 날짜와 기간을 확인하세요.') from None
+            if days not in (30,90,365):raise ReportError('지표 조회 기간을 확인하세요.')
+            return history(report_db,day,days)
         if path=='report':
             report,digest=self.read(query.get('date',[now().date().isoformat()])[0])
             if report:
@@ -158,6 +164,17 @@ class ReportService:
 
     def post(self, path, body, local):
         if not isinstance(body,dict): raise ReportError('⛔ 요청 형식을 확인해 주세요.')
+        if path=='mail/recipients':
+            try:return 200,self.mailer.add_recipient(body)
+            except ValueError as error:raise ReportError(str(error)) from None
+        if path=='mail/test':
+            if not local:raise ReportError('테스트 메일은 서버 PC에서 발송해 주세요.',403)
+            try:return 200,self.mailer.send_test(body)
+            except ValueError as error:raise ReportError(str(error)) from None
+        if path=='mail/check':
+            if not local: raise ReportError('네이버 연결 확인은 서버 PC에서 실행해 주세요.',403)
+            try:return 200,self.mailer.check(body)
+            except ValueError as error:raise ReportError(str(error)) from None
         if path=='mail/retry':
             if not local: raise ReportError('메일 발송 재시도는 서버 PC에서 실행해 주세요.',403)
             try:self.mailer.retry_failed()
@@ -232,6 +249,7 @@ class ReportService:
 
     def tick(self):
         config=load_config()
+        if now().weekday()>=5:return
         self.mailer.start_due(config)
         if not config.get('auto_generate_enabled'): return
         current=now();day=current.date().isoformat()

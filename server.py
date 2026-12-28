@@ -16,8 +16,11 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent/"Service"/"SettingValue"/"backend"))
 from workbook_store import WorkbookRepository, SaveError
 from settings_data import FILENAME
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from workspace_feedback import FeedbackStore,FeedbackError
 
 ROOT=Path(__file__).resolve().parent
+FEEDBACK_STORE=FeedbackStore(ROOT/'db/feedback.sqlite3')
 REPOSITORY=None
 REPORT_SERVICE=None
 REPORT_SERVICE_LOCK=threading.Lock()
@@ -148,6 +151,11 @@ class Handler(BaseHTTPRequestHandler):
         message=str(error)[:800] if known else '검사 서비스를 처리하지 못했습니다. 서버 패키지·파일 형식·권한을 확인하세요.'
         self.send(status,{'error':message},extra=extra)
 
+    def feedback_failure(self,error):
+        status=error.status if isinstance(error,FeedbackError) else 503
+        message=str(error) if isinstance(error,FeedbackError) else '피드백을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.'
+        self.send(status,{'error':message})
+
     def send_download(self,path,mime,filename,extra=None):
         with path.open('rb') as stream:
             self.send_response(200)
@@ -168,6 +176,14 @@ class Handler(BaseHTTPRequestHandler):
         if RELOAD_ENABLED and path=='/__workspace/reload.js':
             script=(ROOT/'dev_reload.js').read_text(encoding='utf-8').replace('__BOOT_VERSION__',json.dumps(reload_status()['version']))
             self.send(200,script.encode('utf-8'),'text/javascript; charset=utf-8');return
+        if path=='/api/feedback/session':
+            admin=self.local_client();self.send(200,{'ready':True,'can_view':admin,'can_submit':not admin});return
+        if path=='/api/feedback':
+            try:
+                query=parse_qs(urlsplit(self.path).query)
+                self.send(200,FEEDBACK_STORE.list(self.local_client(),query.get('offset',[0])[0],query.get('limit',[25])[0],query.get('service_id',[''])[0]))
+            except Exception as error:self.feedback_failure(error)
+            return
         if path.startswith('/quality-monitor/api/'):
             try:
                 service=quality_service();action=path.removeprefix('/quality-monitor/api/');query=parse_qs(urlsplit(self.path).query)
@@ -180,6 +196,8 @@ class Handler(BaseHTTPRequestHandler):
             owner,headers=self.privacy_owner()
             try:
                 service=privacy_service();action=path.removeprefix('/stt-privacy/api/');query=parse_qs(urlsplit(self.path).query)
+                if not self.local_client() and action not in ('status','download'):raise PermissionError('직원은 배포용 프로그램을 사용하세요.')
+                if action=='download' and not self.local_client() and query.get('kind',[''])[0]!='installer':raise PermissionError('웹 검사 결과는 서버 PC에서만 조회하세요.')
                 if action=='download':self.send_download(*service.download(query,owner),extra=headers)
                 else:self.send(200,service.get(action,query,owner,self.local_client()),extra=headers)
             except Exception as error:self.privacy_failure(error,headers)
@@ -209,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
             content_type=mimetypes.guess_type(asset.name)[0] or 'application/octet-stream'
             if asset.suffix=='.js':content_type='text/javascript'
             self.send(200,asset.read_bytes(),content_type);return
-        elif path in ('/quality-monitor','/quality-monitor/','/quality-monitor/dashboard','/quality-monitor/runs','/quality-monitor/manual','/quality-monitor/settings','/stt-privacy','/stt-privacy/','/stt-privacy/single','/stt-privacy/batch','/stt-privacy/folder','/stt-privacy/master','/stt-privacy/simulation','/stt-privacy/history','/stt-privacy/help','/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions','/customer-ai-report','/customer-ai-report/','/customer-ai-report/report','/customer-ai-report/connection','/customer-ai-report/prompt','/customer-ai-report/guide'):
+        elif path in ('/gscs-timeout','/gscs-timeout/','/quality-monitor','/quality-monitor/','/quality-monitor/dashboard','/quality-monitor/runs','/quality-monitor/manual','/quality-monitor/settings','/stt-privacy','/stt-privacy/','/stt-privacy/single','/stt-privacy/batch','/stt-privacy/folder','/stt-privacy/master','/stt-privacy/simulation','/stt-privacy/history','/stt-privacy/help','/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions','/customer-ai-report','/customer-ai-report/','/customer-ai-report/report','/customer-ai-report/connection','/customer-ai-report/prompt','/customer-ai-report/guide'):
             body=(ROOT/'dist/index.html').read_bytes()
             if RELOAD_ENABLED:
                 body=body.replace(b'</body>',b'<script defer src="/__workspace/reload.js"></script></body>',1)
@@ -250,13 +268,24 @@ class Handler(BaseHTTPRequestHandler):
         daily=route.startswith('/customer-ai-report/api/')
         privacy=route.startswith('/stt-privacy/api/')
         quality=route.startswith('/quality-monitor/api/')
-        if route!='/setting-value/api/settings' and not daily and not privacy and not quality:
+        feedback=route=='/api/feedback'
+        if route!='/setting-value/api/settings' and not daily and not privacy and not quality and not feedback:
             self.send(404,{'error':'Not found'});return
         if not self.host_allowed() or self.headers.get('Origin')!='http://'+self.headers.get('Host',''):
             self.send(403,{'error':'저장 요청의 출처를 확인할 수 없습니다.'});return
         _,session=self.session()
         if not session or not secrets.compare_digest(self.headers.get('X-CSRF-Token',''),session['csrf']):
             self.send(403,{'error':'편집 연결이 만료됐습니다. 페이지를 새로고침해 주세요.'});return
+        if feedback:
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=32768 or self.headers.get_content_type()!='application/json':raise FeedbackError('의견 요청의 형식·크기를 확인해 주세요.')
+                try:body=json.loads(self.rfile.read(length))
+                except (ValueError,UnicodeDecodeError):raise FeedbackError('의견 요청의 JSON 형식을 확인해 주세요.') from None
+                services=json.loads((ROOT/'services.json').read_text(encoding='utf-8'))
+                self.send(201,FEEDBACK_STORE.submit(body,self.local_client(),services))
+            except Exception as error:self.feedback_failure(error)
+            return
         if quality:
             try:
                 service=quality_service();action=route.removeprefix('/quality-monitor/api/');length=int(self.headers.get('Content-Length','0'))
@@ -277,6 +306,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 length=int(self.headers.get('Content-Length','0'))
                 service=privacy_service();action=route.removeprefix('/stt-privacy/api/')
+                if not self.local_client():raise PermissionError('직원은 배포용 프로그램을 내려받아 사용하세요.')
+                if action=='upload' or action.startswith('uploads/'):raise PermissionError('파일 업로드 기능은 사용하지 않습니다.')
                 if action=='upload':
                     query=parse_qs(urlsplit(self.path).query)
                     if self.headers.get_content_type()!='application/octet-stream':raise ValueError('파일 업로드 형식을 확인하세요.')
@@ -293,7 +324,19 @@ class Handler(BaseHTTPRequestHandler):
                 raise SaveError('저장 요청 크기 또는 형식을 확인해 주세요.')
             payload=json.loads(self.rfile.read(length))
             if daily:
-                status,result=report_service().post(route.removeprefix('/customer-ai-report/api/'),payload,self.local_client())
+                action=route.removeprefix('/customer-ai-report/api/')
+                service=report_service()
+                # Ordinary mail viewing/subscription must work through the shared LAN URL.
+                # Only credential entry/change/check retains the loopback Host restriction.
+                if not self.credentials_local():
+                    if action=='mail/check':
+                        self.send(403,{'error':'⛔ 발신 계정 인증은 관리자 PC에서만 확인할 수 있습니다.'});return
+                    if action=='mail' and isinstance(payload,dict):
+                        current=service.mailer.public_settings()
+                        sender=payload.get('sender',current['sender'])
+                        if payload.get('password') or sender!=current['sender']:
+                            self.send(403,{'error':'⛔ 발신 계정·비밀번호 변경은 관리자 PC의 로컬 화면에서만 가능합니다.'});return
+                status,result=service.post(action,payload,self.local_client())
                 self.send(status,result)
             else:self.send(200,REPOSITORY.save(payload))
         except SaveError as exc:

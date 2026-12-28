@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {normalizeOrder,moveOrder,readNavigationOrder,saveNavigationOrder,NAVIGATION_KEY} from '../frontend/src/navigationOrder.js';
+assert.deepEqual(normalizeOrder(['b','missing','b'],['a','b','c']),['b','a','c']);
+assert.deepEqual(moveOrder(['a','b','c'],'a','c'),['b','c','a']);
+assert.deepEqual(moveOrder(['a','b','c'],'c','a'),['c','a','b']);
+assert.deepEqual(moveOrder(['a','b'],'missing','a'),['a','b']);
+const values=new Map(),storage={getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
+const value={version:1,services:['b','a'],menus:{a:['second','first']}};
+assert.ok(saveNavigationOrder(storage,value));assert.deepEqual(readNavigationOrder(storage),value);
+values.set(NAVIGATION_KEY,'invalid-json');assert.deepEqual(readNavigationOrder(storage),{version:1,services:[],menus:{}});
+assert.equal(saveNavigationOrder({setItem(){throw Error('blocked')}},value),false);
+console.log('PASS: service/submenu order, new/removed menus, storage corruption and blocked browser storage.');

@@ -20,6 +20,7 @@ DISCOVERY_QUERIES = [
 ]
 RESPONSE_QUERIES = ['AI 전화 대행 고객센터 대응 본인확인', '"AI 대리인" 고객센터 통화 제한']
 MAX_DISCOVERY_SOURCES = 64
+AUDIENCE_SEED_URLS = ['https://byline.network/2026/12/22_pickle/', 'https://www.news1.kr/it-science/internet-platform/6393716', 'https://www.mt.co.kr/tech/2026/12/18/2026121814143497718', 'https://www.yna.co.kr/view/AKR20261216147000017', 'https://www.newsis.com/view/NISX20261215_0003910000', 'https://www.news1.kr/it-science/internet-platform/6385855', 'https://nwww.newsis.com/view/NISX20261208_0003900625']
 
 
 def balanced_urls(results, queries, limit):
@@ -234,6 +235,16 @@ def collect(day, days=7, *, config=None, key=None):
             if query in by_agent:
                 url_agents[url].add(by_agent[query])
     recent_sources = fetch_sources(balanced_urls(news_hits, news_queries, 96), day, notes)
+    # Audience counts need dated original evidence; their history is not restricted to last week's news.
+    metric_queries=[]
+    for p in profiles:
+        for terms in ('누적 가입자 앱 설치자 다운로드 수 공식 발표','DAU 일간 이용자 추이 최근','WAU MAU 주간 월간 활성 이용자'):
+            metric_queries.append(f'"{p.name}" {terms}')
+        alias=next((a for a in p.aliases if a.casefold()!=p.name.casefold()),None)
+        if alias:metric_queries.append(f'"{alias}" active users subscribers installs statistics')
+    metric_hits=search_queries(metric_queries,notes,recent=False) if metric_queries else {}
+    metric_urls=balanced_urls(metric_hits,metric_queries,80) if metric_queries else []
+    metric_sources=fetch_sources(list(dict.fromkeys([*AUDIENCE_SEED_URLS,*metric_urls]))[:96],day,notes)
     start = day - timedelta(days=days-1)
     confirmed_names = {p.name for p in profiles if p.call_confirmed}
     merged = {}
@@ -252,6 +263,11 @@ def collect(day, days=7, *, config=None, key=None):
         if previous:
             source.id = previous.id
         merged[str(source.url)] = source
+    for source in metric_sources:
+        if str(source.url) in merged:continue
+        source.kind='background'
+        source.agent_names=[p.name for p in profiles if any(alias.casefold() in (source.title+' '+source.text).casefold() for alias in [p.name,*p.aliases])]
+        if source.agent_names:merged[str(source.url)]=source
     sources = sorted(merged.values(), key=lambda source:(str(source.published or ""),str(source.url)),reverse=True)
     remap = {}
     for index, source in enumerate(sources,1):

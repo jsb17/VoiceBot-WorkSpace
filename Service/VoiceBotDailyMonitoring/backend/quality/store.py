@@ -57,6 +57,8 @@ class Repository:
             for column in ('review_limit','source_total'):
                 if column not in columns:db.execute('ALTER TABLE runs ADD COLUMN '+column+' INTEGER DEFAULT 0')
             if 'analysis_kind' not in columns:db.execute("ALTER TABLE runs ADD COLUMN analysis_kind TEXT DEFAULT 'legacy'")
+            if 'end_day' not in columns:db.execute("ALTER TABLE runs ADD COLUMN end_day TEXT DEFAULT ''")
+            if 'ag_only' not in columns:db.execute("ALTER TABLE runs ADD COLUMN ag_only INTEGER DEFAULT 0")
             if 'analysis_day' not in columns:db.execute("ALTER TABLE runs ADD COLUMN analysis_day TEXT DEFAULT ''")
         path=self.root/'settings.json'
         if not path.exists():atomic_json(path,{'schedule_enabled':True,'schedule_start_date':(now().date()+timedelta(days=1)).isoformat(),
@@ -81,7 +83,7 @@ class Repository:
         with self.connect() as db:db.execute(sql,params)
 
     def update(self,ident,**fields):
-        allowed={'status','input_path','output_path','input_hash','criteria_hash','prompt_hash','progress','total','error','stats','version','aicc_path','joined_path','join_stats','review_limit','source_total','analysis_kind','analysis_day'}
+        allowed={'status','input_path','output_path','input_hash','criteria_hash','prompt_hash','progress','total','error','stats','version','aicc_path','joined_path','join_stats','review_limit','source_total','analysis_kind','analysis_day','end_day','ag_only'}
         if not fields.keys()<=allowed:raise ValueError('Invalid run update')
         fields['updated_at']=now().isoformat()
         self.execute('UPDATE runs SET '+','.join(k+'=?' for k in fields)+' WHERE id=?',(*fields.values(),ident))

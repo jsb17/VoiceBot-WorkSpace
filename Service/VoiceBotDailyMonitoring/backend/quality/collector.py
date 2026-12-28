@@ -44,10 +44,14 @@ def ready_aicc_download(page,button,cancel=None):
     raise ValueError('AICC 조회 후에도 대화록 다운로드 버튼이 비활성화되어 있습니다. 조회된 상담이 없거나 전체 선택·다운로드 권한을 확인할 수 없습니다.')
 
 
-def conversation_url(day,version):
-    day=date.fromisoformat(str(day)).isoformat()
-    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,40}',version):raise ValueError('보이스봇 버전 값을 확인하세요.')
-    return SITE+'/conversations?'+urlencode({'from':day,'to':day,'version':version})
+def conversation_url(day,version='',end_day=None):
+    day=date.fromisoformat(str(day)).isoformat();end=date.fromisoformat(str(end_day or day)).isoformat()
+    if end<day:raise ValueError('종료일은 시작일 이후로 지정하세요.')
+    parameters={'from':day,'to':end}
+    if version:
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,40}',version):raise ValueError('보이스봇 버전 값을 확인하세요.')
+        parameters['version']=version
+    return SITE+'/conversations?'+urlencode(parameters)
 
 
 def selected_version(page):
@@ -188,7 +192,7 @@ class BrowserCollector:
                 if download.failure():raise ValueError('기준 파일 다운로드에 실패했습니다.')
                 check_xlsx(path)
                 return {'path':str(path),'url':url,'downloaded_at':now().isoformat()}
-            url=conversation_url(parameters['day'],parameters['version'])
+            url=conversation_url(parameters['day'],parameters.get('version',''),parameters.get('end_day'))
             page.goto(url,wait_until='domcontentloaded',timeout=60000)
             if '/sign-in' in page.url:raise LoginRequired()
             self.phase='콜이력 엑셀 메뉴 클릭'

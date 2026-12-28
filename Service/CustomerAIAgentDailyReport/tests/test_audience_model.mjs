@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {cleanPoints,latestSubscribers,dailySegments,conflictingKeys,latestMetric,trendSeries,valueLabel} from '../frontend/audienceModel.js';
+const p={agent:'테스트AI',metric:'subscribers',value:100,scope:'국내',date_basis:'observation',observed_on:'2026-12-20',qualifier:'reported',source:{url:'https://example.com/a'}};
+assert.equal(cleanPoints([p,p,{...p,value:null},{...p,observed_on:'2026-12-24'}],'2026-12-23').length,1);
+assert.equal(latestSubscribers([p,{...p,value:200,observed_on:'2026-12-21'}])[0].value,200);
+assert.equal(conflictingKeys([p,{...p,value:200}]).size,1);assert.equal(latestSubscribers([p,{...p,value:200}]).length,0);
+const rows=['2026-12-19','2026-12-20','2026-12-22'].map(d=>({...p,metric:'dau',observed_on:d}));
+assert.deepEqual(dailySegments(rows)[0].segments.map(s=>s.length),[2,1]);
+console.log('PASS: sourced observations, latest counts, conflicts and missing-day line gaps');
+const extra=[{...p,metric:'wau'},{...p,metric:'mau'},{...p,metric:'installations'},{...p,metric:'downloads',unit:'회'}];
+assert.equal(cleanPoints(extra,'2026-12-23').length,4);
+assert.equal(latestMetric(extra,'downloads')[0].unit,'회');assert.equal(valueLabel(extra[3]),'100회');
+assert.equal(trendSeries(rows,'dau')[0].rows.length,3);
+assert.equal(trendSeries([p,{...p,platform:'앱'},{...p,unit:'건'}],'subscribers').length,3);
+assert.equal(trendSeries([{...p,date_basis:'publication'}],'subscribers')[0].label.includes('보도일 기준'),true);
+console.log('PASS: expanded metrics, unit isolation and sparse observations in trends');

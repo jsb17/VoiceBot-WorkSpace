@@ -12,8 +12,8 @@ from customer_ai.storage import save_report
 
 def configured(monkeypatch):
     monkeypatch.setattr(mailer,'get_secret',lambda name:'smtp-test-password')
-    value={**mailer.DEFAULTS,'enabled':True,'host':'smtp.example.com','sender':'sender@example.com',
-           'username':'sender@example.com','recipients':['one@example.com','two@example.com']}
+    value={**mailer.DEFAULTS,'enabled':True,'host':'smtp.naver.com','sender':'sender@naver.com',
+           'username':'sender@naver.com','recipients':['one@lge.com','two@lge.com']}
     mailer.Mailer().save(value)
     return value
 
@@ -25,9 +25,9 @@ def deliveries():
 
 
 def test_validation_deduplicates_and_rejects_injection():
-    assert mailer.validate({**mailer.DEFAULTS,'recipients':['ONE@example.com','one@example.com']})['recipients']==['one@example.com']
+    assert mailer.validate({**mailer.DEFAULTS,'recipients':['ONE@lge.com','one@lge.com']})['recipients']==['one@lge.com']
     for value in ({'sender':'x@example.com\nBcc:y@example.com'}, {'port':False},
-                  {'security':'none'},{'host':'https://smtp.example.com'},{'enabled':True},
+                  {'security':'none'},{'host':'https://smtp.naver.com'},{'enabled':True},
                   {'recipients':['x@example.com\r\nBcc:y@example.com']}):
         with pytest.raises(ValueError):mailer.validate({**mailer.DEFAULTS,**value})
 
@@ -43,24 +43,26 @@ def test_server_only_settings_and_no_secret_leak(monkeypatch):
     configured(monkeypatch)
     monkeypatch.setattr(report_api,'get_secret',lambda:'llm-test-secret')
     service=report_api.ReportService()
-    with pytest.raises(report_api.ReportError):service.get('mail',{},False)
+    employee=service.get('mail',{},False)
+    assert employee['sender']=='sender@naver.com' and employee['recipients']==['one@lge.com','two@lge.com']
+    assert not {'password_saved','secret_error','host','username','deliveries'}.intersection(employee)
     with pytest.raises(report_api.ReportError):service.post('mail',{},False)
     with pytest.raises(report_api.ReportError):service.post('mail/retry',{},False)
     public=json.dumps(service.status(False))
-    assert 'smtp-test-password' not in public and 'one@example.com' not in public
+    assert 'smtp-test-password' not in public and 'one@lge.com' not in public
     assert service.status(False)['mail']['recipient_count']==2
     assert 'smtp-test-password' not in json.dumps(service.get('mail',{},True))
 
 
-def test_individual_messages_full_content_no_collection_info(sample):
+def test_individual_messages_concise_news_no_collection_info(sample):
     value=sample.model_dump(mode='json');value['summary']=['<script>bad()</script>']
     value['collection_notes']=['internal collection data']
-    message=mailer.build_message(value,'sender@example.com','one@example.com','<test@example.com>')
+    message=mailer.build_message(value,'sender@naver.com','one@lge.com','<test@example.com>')
     html=message.get_body(preferencelist=('html',)).get_content()
-    assert message['To']=='one@example.com' and message['Bcc'] is None
+    assert message['To']=='one@lge.com' and message['Bcc'] is None
     assert 'internal collection data' not in html and '<script>' not in html
     assert '&lt;script&gt;' in html and sample.updates[0].detail in html
-    assert sample.recommendations[0].action in html
+    assert sample.recommendations[0].action not in html
     assert str(sample.sources[0].url) in html
 
 
@@ -74,8 +76,8 @@ def test_disabled_no_delivery_and_success_only_once_per_day_even_new_revision(sa
     # A new engine simulates a restarted server. A new revision is not a resend.
     mailer.Mailer().deliver(value,'v3')
     assert smtp.send_message.call_count==2
-    assert deliveries()==[('one@example.com','sent'),('two@example.com','sent')]
-    assert smtp.send_message.call_args_list[0].kwargs['to_addrs']==['one@example.com']
+    assert deliveries()==[('one@lge.com','sent'),('two@lge.com','sent')]
+    assert smtp.send_message.call_args_list[0].kwargs['to_addrs']==['one@lge.com']
 
 
 def test_removed_recipient_and_off_checked_before_next_recipient(sample,monkeypatch):
@@ -126,26 +128,24 @@ def test_mail_runs_even_auto_generation_is_off(monkeypatch):
     service.tick();service.mailer.start_due.assert_called_once()
 
 
-def test_tls_before_auth_and_no_insecure_fallback(monkeypatch):
-    events=[];smtp=Mock()
-    smtp.ehlo.side_effect=lambda:events.append('ehlo')
-    smtp.starttls.side_effect=lambda **kw:events.append('tls')
-    smtp.login.side_effect=lambda *a:events.append('login')
-    monkeypatch.setattr(smtplib,'SMTP',lambda *a,**kw:smtp)
-    value={**mailer.DEFAULTS,'host':'smtp.example.com','username':'user'}
+def test_naver_uses_verified_ssl_and_never_falls_back(monkeypatch):
+    smtp=Mock();ssl_connect=Mock(return_value=smtp);insecure_connect=Mock()
+    monkeypatch.setattr(smtplib,'SMTP_SSL',ssl_connect);monkeypatch.setattr(smtplib,'SMTP',insecure_connect)
+    value={**mailer.DEFAULTS,'sender':'sender@naver.com'}
     assert mailer.transport(value,'password') is smtp
-    assert events==['ehlo','tls','ehlo','login']
-    smtp.starttls.side_effect=smtplib.SMTPNotSupportedError('TLS unavailable')
-    smtp.login.reset_mock()
-    with pytest.raises(smtplib.SMTPNotSupportedError):mailer.transport(value,'password')
-    assert not smtp.login.called and smtp.close.called
+    assert ssl_connect.call_args.args==('smtp.naver.com',465)
+    assert ssl_connect.call_args.kwargs['context'].check_hostname
+    smtp.login.assert_called_once_with('sender@naver.com','password');insecure_connect.assert_not_called()
+    ssl_connect.side_effect=OSError('blocked')
+    with pytest.raises(OSError):mailer.transport(value,'password')
+    insecure_connect.assert_not_called()
 
 
 def test_password_stored_in_keyring_not_settings_or_database(monkeypatch):
     setter=Mock();monkeypatch.setattr(mailer,'set_secret',setter)
     monkeypatch.setattr(mailer,'get_secret',lambda name:'stored')
-    value={**mailer.DEFAULTS,'password':'test-smtp-secret'}
+    value={**mailer.DEFAULTS,'sender':'sender@naver.com','password':'test-smtp-secret'}
     engine=mailer.Mailer();engine.save(value)
-    setter.assert_called_once_with('test-smtp-secret','smtp')
+    setter.assert_called_once_with('test-smtp-secret','smtp-naver:sender@naver.com')
     assert 'test-smtp-secret' not in json.dumps(report_db.read_state('mail-settings'))
     assert 'test-smtp-secret' not in json.dumps(engine.settings())

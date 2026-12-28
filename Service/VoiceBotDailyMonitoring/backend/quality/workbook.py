@@ -138,7 +138,7 @@ def stats_for(results):
             'bad_usecases':[{'label':name,'count':n} for name,n in cases.most_common(15)]}
 
 
-def write_review(source,target,parsed,results,criteria_hash):
+def write_review(source,target,parsed,results,criteria_hash,include_timing=True):
     source,target=Path(source).resolve(),Path(target).resolve()
     if source==target:raise ValueError('원본 파일은 덮어쓸 수 없습니다.')
     if len(results)!=len(parsed['calls']):raise ValueError('검수 대상과 결과 건수가 다릅니다.')
@@ -169,7 +169,7 @@ def write_review(source,target,parsed,results,criteria_hash):
             if not complete:continue
             sheet=Sheet(root(archive.read(paths[call['sheet']])),styles)
             from .timing import write_columns
-            write_columns(sheet,call)
+            if include_timing:write_columns(sheet,call)
             feedback_col=1
             if label=='BAD':
                 from .inline_review import annotate

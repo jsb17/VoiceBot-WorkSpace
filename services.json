@@ -24,7 +24,7 @@
   },
   {
     "id": "customer-ai-report",
-    "name": "고객 AI Agent 리포트",
+    "name": "데일리 리포트",
     "directory": "Service/CustomerAIAgentDailyReport",
     "accent": "#7952a6",
     "theme": "theme-daily-report",
@@ -33,7 +33,7 @@
     "menus": [
       {
         "path": "report",
-        "name": "일일 리포트"
+        "name": "고객 AI Agent"
       }
     ]
   },
@@ -44,7 +44,7 @@
     "accent": "#2c70c9",
     "theme": "theme-stt-privacy",
     "symbol": "🛡",
-    "description": "상담 STT와 문서의 개인정보를 마스킹하고 수정본과 검토 근거를 확인합니다.",
+    "description": "상담 STT 문서의 개인정보를 마스킹하고 수정본과 검토 근거를 확인합니다.",
     "menus": [
       {
         "path": "folder",
@@ -78,12 +78,12 @@
   },
   {
     "id": "quality-monitor",
-    "name": "보이스봇 대화 품질 검수•분석",
+    "name": "보이스봇 품질 검수",
     "directory": "Service/VoiceBotDailyMonitoring",
     "accent": "#bc7428",
     "theme": "theme-quality-monitor",
     "symbol": "◎",
-    "description": "매일 상담 이력을 수집·검수하고 GOOD/BAD 판정과 개선 우선순위를 확인합니다.",
+    "description": "매일 보이스봇 상담 이력을 수집·검수하고 GOOD/BAD 판정 및 개선 우선순위를 확인합니다.",
     "menus": [
       {
         "path": "dashboard",

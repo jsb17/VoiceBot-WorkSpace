@@ -7,7 +7,7 @@ from .engine import scan,duplicate_checks,validate_rule
 from .files import SAMPLE,read_records,batch_scan,export_results
 from .documents import scan_folder,format_word_run
 
-PURPOSE='상담 STT와 문서의 개인정보 후보를 찾아 수정본을 만들고, 음성봇에 제공하기 전 사람이 확인할 근거를 제공합니다.'
+PURPOSE='상담 STT 문서의 개인정보 후보를 찾아 수정본을 만들고, 음성봇에 제공하기 전 사람이 확인할 근거를 제공합니다.'
 OVERVIEW=[('입력','상담 STT 한 건\n상담내용 CSV·Excel\nWord·Excel·TXT·CSV 폴더'),('처리','기본·관리자 기준 탐지\n개인정보 구간 치환\n치환 결과 재검사'),('결과','원문·수정문 비교\n적용 기준·처리 위치\n수정 파일·검사 보고서')]
 GUIDE=[('single','한 건 검사','상담 내용을 입력해 수정문과 적용 기준을 비교합니다. 개인정보는 ***로 표시하며 유형별 색상·범례·처리 내역으로 구분합니다. [고객]·[상담사]는 유지합니다.'),('batch','템플릿 파일 검사','상담내용 열을 읽어 상담별 수정 결과와 실패·빈 행을 확인합니다.'),('folder','폴더 문서 검사','Word·Excel에는 ***별 유형 색상과 범례를 넣습니다. TXT·CSV는 처리 내역으로 구분하며 원본은 유지합니다.'),('master','기준 마스터','기본·관리자 기준, 출처, ON/OFF와 중복·충돌을 관리합니다.'),('updates','업데이트','자동 업데이트 ON/OFF와 게시 위치·실행 이력을 관리합니다.')]
 SCENARIOS=[('single','상담 STT 탐지·치환','가상 상담의 이름·연락처·주소를 처리하고 제품 문의 내용이 남는지 확인합니다.'),('spoken','구술 번호·검토 사항','한글로 읽은 전화번호와 남은 문맥 검토 사항을 실제 검사로 확인합니다.'),('custom','추가 기준·중복 점검','회사별 식별코드의 체험 기준을 ON/OFF하고, 동일 기준을 다시 넣었을 때 차단되는지 보여줍니다.'),('documents','Word·Excel·TXT·CSV','가상 문서 4개를 실제 폴더 검사 기능으로 처리해 수정본과 처리 내역을 만듭니다.')]

@@ -51,12 +51,10 @@ class WebHttpTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as error:
             self.post('/stt-privacy/api/uploads/start', {}, csrf=False)
         self.assertEqual(error.exception.code, 403)
-        ident = self.post('/stt-privacy/api/uploads/start', {})['id']
-        headers = {'Origin': self.base, 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': self.csrf}
-        raw = '상담내용\n연락처 010-2345-6789입니다.'.encode()
-        with self.client.open(Request(self.base + '/stt-privacy/api/upload?id=' + ident + '&name=test.csv', data=raw, headers=headers)) as response:
-            self.assertEqual(response.status, 200)
-        job = self.post('/stt-privacy/api/batch', {'upload_id': ident})
+        with self.assertRaises(HTTPError) as error:self.post('/stt-privacy/api/uploads/start',{})
+        self.assertEqual(error.exception.code,403)
+        source=Path(self.temp.name)/'input.csv';source.write_text('상담내용\n연락처 010-2345-6789입니다.',encoding='utf-8')
+        job=self.post('/stt-privacy/api/batch',{'source':str(source)})
         for _ in range(100):
             state = self.get('/stt-privacy/api/job?id=' + job['id'])
             if state['status'] != 'running':

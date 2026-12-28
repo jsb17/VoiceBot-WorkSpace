@@ -42,6 +42,8 @@ class AgentProfile(BaseModel):
     source_ids: list[str] = Field(default_factory=list)
 
 
+from .audience import AudienceMetric,validate_metric
+
 class Report(BaseModel):
     schema_version: int = 1
     prompt_text: str = ""
@@ -60,6 +62,7 @@ class Report(BaseModel):
     responses: list[Fact]
     recommendations: list[Recommendation]
     sources: list[Source]
+    audience_metrics: list[AudienceMetric] = Field(default_factory=list)
     collection_notes: list[str] = Field(default_factory=list)
     mode: Literal["local"] = "local"
 
@@ -105,5 +108,7 @@ class Report(BaseModel):
                 if re.search(r"콜백|callback|call\s*back|아웃바운드|outbound|재발신|후속\s*전화|다시\s*(전화|발신)",
                              " ".join((idea.title, idea.action, idea.voicebot_example)), re.I):
                     raise ValueError(f"recommendations[{idea_index}]: 시사점은 현재 인입 통화 내 대응으로 한정해야 합니다")
+        agents=set(self.eligible_agents)|{p.name for p in self.agent_catalog}
+        for metric in self.audience_metrics:validate_metric(metric,refs,agents,self.date)
         return self
 

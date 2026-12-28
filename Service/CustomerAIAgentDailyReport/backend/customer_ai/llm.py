@@ -2,6 +2,7 @@ import json
 from datetime import timedelta
 from pydantic import BaseModel, Field, ValidationError
 from .models import Fact, Recommendation
+from .audience import AudienceMetric,select_metrics
 from .generation_log import event
 from openai import AzureOpenAI, OpenAI
 from .config import now
@@ -60,6 +61,7 @@ class GeneratedReport(BaseModel):
     updates: list[GeneratedFact]
     responses: list[GeneratedFact]
     recommendations: list[GeneratedRecommendation] = Field(max_length=2)
+    audience_metrics: list[AudienceMetric] = Field(default_factory=list)
 
 
 class GenerationValidationError(ValueError):
@@ -84,20 +86,31 @@ def generate(config, key, sources, notes, day, mode):
         raise ValueError('본문을 확보하지 못했습니다. 검색·네트워크 상태를 확인하세요. 빈 뉴스를 발행하지 않습니다.')
     agents = sorted({name for source in sources for name in source.agent_names})
     catalog = getattr(sources[0], '_agent_profiles', [])
-    context, budget = [], 100000
+    context, budget = [], 80000
     for source in sorted(sources, key=lambda s: s.kind != 'news'):
         if budget <= 0:
             break
         item = source.model_dump(mode='json')
         size = min(2200 if source.kind == 'news' else 500, budget)
         item['text'] = source.text[:size]
-        budget -= size
+        item['text']=item['text'][:budget]
+        budget -= len(item['text'])
         recent = source.kind == 'news' and source.published is not None and day-timedelta(days=6) <= source.published <= day
         item['updates_allowed_companies'] = source.agent_names if recent else []
         item['allowed_fact_statuses'] = ['출시','출시 예정','업데이트','대응'] if recent else ['배경']
         context.append(item)
+    # Reserve a small separate budget so older numerical evidence is not crowded out by news.
+    import re
+    audience_context=[];metric_budget=20000
+    for source in sources:
+        if not source.agent_names or metric_budget<=0:continue
+        matches=list(re.finditer(r'가입자|누적 가입|DAU|일간.{0,16}이용자|일일.{0,16}이용자',source.text,re.I))[:4]
+        if not matches:continue
+        snippets=list(dict.fromkeys(source.text[max(0,m.start()-180):min(len(source.text),m.end()+420)] for m in matches))
+        text='\n[원문 발췌]\n'.join(snippets)[:metric_budget];metric_budget-=len(text)
+        audience_context.append({'id':source.id,'title':source.title,'published':str(source.published or ''),'agent_names':source.agent_names,'text':text})
     payload = {'report_date': str(day), 'window_start': str(day-timedelta(days=6)),
-               'eligible_agents': agents, 'agent_catalog': [p.model_dump(mode='json') for p in catalog], 'sources': context}
+               'eligible_agents': agents, 'agent_catalog': [p.model_dump(mode='json') for p in catalog], 'sources': context,'audience_sources':audience_context}
     instructions = load_prompt()
     contract = OUTPUT_CONTRACT + '\n최상위 JSON은 아래 스키마를 따른다. 서버가 채우는 sources/date/agent_catalog 등은 출력하지 않는다.\n각 Fact는 해당 출처의 allowed_fact_statuses만 사용한다. updates의 company는 updates_allowed_companies 중 하나를 그대로 복사한다.\nevidence는 제공된 text에서 연속된 8~160자를 번역·의역·말줄임 없이 복사한다. 적절한 근거가 없으면 그 Fact를 제외한다.\n근거가 없는 updates/responses/recommendations는 []로 둔다. recommendations의 basis_ids에는 실제 updates에 사용한 source_id가 최소 하나 있어야 한다.\n출력 전 필수 필드, enum 값, 글자 수, 출처 ID와 원문 일치 여부를 점검한다.\nJSON_SCHEMA:\n' + json.dumps(GeneratedReport.model_json_schema(), ensure_ascii=False)
     messages = [{'role':'system','content':instructions}, {'role':'system','content':contract},
@@ -109,7 +122,12 @@ def generate(config, key, sources, notes, day, mode):
             clean = content.strip()
             if clean.startswith('```') and clean.endswith('```'):
                 clean = clean.split('\n',1)[1].rsplit('```',1)[0]
-            result = GeneratedReport.model_validate(json.loads(clean)).model_dump(mode='json')
+            raw=json.loads(clean);raw_metrics=raw.pop('audience_metrics',[]) if isinstance(raw,dict) else []
+            raw_metrics=[*getattr(sources[0],'_audience_metrics',[]),*(raw_metrics if isinstance(raw_metrics,list) else [])]
+            result = GeneratedReport.model_validate(raw).model_dump(mode='json')
+            metrics,rejected=select_metrics(raw_metrics,{s.id:s for s in sources},set(agents)|{p.name for p in catalog},day)
+            result['audience_metrics']=[m.model_dump(mode='json') for m in metrics]
+            if rejected:event('audience_metrics_omitted',date=str(day),count=rejected)
             report = Report.model_validate({**result, 'date':str(day), 'generated_at':now(),
                 'window_start':day-timedelta(days=6), 'window_end':now(), 'sources':sources,
                 'collection_notes':notes, 'mode':mode, 'prompt_text':instructions,

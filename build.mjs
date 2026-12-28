@@ -20,4 +20,5 @@ await build({plugins:[localFiles],absWorkingDir:process.cwd(),tsconfigRaw:{compi
 });
 await copyFile('frontend/index.html',path.join(output,'index.html'));
 await copyFile('frontend/public/robot.svg',path.join(output,'assets/robot.svg'));
+await copyFile('frontend/public/report-notification.svg',path.join(output,'assets/report-notification.svg'));
 console.log('React production build ready: dist/');

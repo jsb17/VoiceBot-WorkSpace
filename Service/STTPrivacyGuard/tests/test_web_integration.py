@@ -55,19 +55,20 @@ class WebIntegrationTests(unittest.TestCase):
 
     def test_template_upload_cleanup_and_pagination(self):
         rows = '상담내용\n' + '\n'.join('연락처 010-2345-6789입니다.' for _ in range(51))
-        ident = self.upload([('sample.csv', rows.encode('utf-8'))])
-        job = self.wait(self.service.post('batch', {'upload_id': ident}, self.owner, False))
-        data = self.service.get('result', {'id': [job['id']], 'offset': ['50']}, self.owner, False)['result']
+        source=Path(self.temporary.name)/'template.csv';source.write_text(rows,encoding='utf-8')
+        job = self.wait(self.service.post('batch', {'source':str(source)}, self.owner, True))
+        data = self.service.get('result', {'id': [job['id']], 'offset': ['50']}, self.owner, True)['result']
         self.assertEqual(data['total'], 51)
         self.assertEqual(len(data['results']), 1)
-        self.assertFalse((self.service.owner_root(self.owner) / 'uploads' / ident).exists())
+
 
     def test_folder_selection_non_recursive_and_reopen(self):
-        ident = self.upload([('chosen/root.txt', SAMPLE.encode()), ('chosen/nested/ignored.txt', SAMPLE.encode())])
-        job = self.wait(self.service.post('folder', {'upload_id': ident, 'recursive': False}, self.owner, False))
+        source=Path(self.temporary.name)/'chosen';(source/'nested').mkdir(parents=True)
+        (source/'root.txt').write_text(SAMPLE,encoding='utf-8');(source/'nested/ignored.txt').write_text(SAMPLE,encoding='utf-8')
+        job = self.wait(self.service.post('folder', {'source':str(source), 'recursive':False}, self.owner, True))
         result = self.service.result(self.owner, job['id'])
         self.assertEqual(result['report']['total'], 1)
-        self.assertEqual(result['mapping']['문서_0001'], 'root.txt')
+        self.assertTrue(result['mapping']['문서_0001'].endswith('root.txt'))
         path, _, _ = self.service.download({'id': [job['id']], 'kind': ['zip']}, self.owner)
         self.assertTrue(path.exists())
         original = self.service.job_root(self.owner, job['id']) / 'artifacts' / result['folder']

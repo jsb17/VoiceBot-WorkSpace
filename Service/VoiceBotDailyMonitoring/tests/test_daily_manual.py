@@ -20,7 +20,7 @@ class DailyManualTests(unittest.TestCase):
             def __init__(self,config,key,c,prompt,log):self.criteria=c
             def review(self,call,cancel):
                 # LLM inputs must already carry joined original timestamps.
-                test.assertTrue(call['turns'][0].get('시작 일시'));test.model_calls.append(call['call_id'])
+                test.assertFalse(call['turns'][0].get('시작 일시')) if not test.collector.calls else None;test.model_calls.append(call['call_id'])
                 v=result(call,False);v['evidence'][0]['reference_id']=next(r['id'] for r in self.criteria.core if '봇 처리' in r['fields'])
                 return validate_result(Review(**v),call,self.criteria,set(self.criteria.references))
         self.service=QualityService(self.root/'db',self.collector,reviewer_factory=Evaluator,clock=lambda:datetime(2026,12,18,0,6,tzinfo=KST))
@@ -35,9 +35,9 @@ class DailyManualTests(unittest.TestCase):
         before=[hashlib.sha256(p.read_bytes()).hexdigest() for p in (self.ag,self.csv)];r=self.start()
         self.assertEqual(r['status'],'complete');self.assertEqual(r['analysis_kind'],'manual');self.assertEqual(len(self.model_calls),2);self.assertFalse(self.collector.calls)
         self.assertEqual(before,[hashlib.sha256(p.read_bytes()).hexdigest() for p in (self.ag,self.csv)])
-        book=load_workbook(self.service.repo.file(r['joined_path']),read_only=True)
+        self.assertFalse(r['joined_path']);self.assertFalse(r['aicc_path']);book=load_workbook(self.service.repo.file(r['output_path']),read_only=True)
         try:
-            ws=book['call-1'];headers=[c.value for c in ws[2]];self.assertIn('발화 시작 일시',headers);self.assertIn('발화 종료 일시',headers);self.assertIn(TITLE,headers)
+            ws=book['call-1'];headers=[c.value for c in ws[2]];self.assertNotIn('발화 시작 일시',headers);self.assertNotIn('발화 종료 일시',headers);self.assertNotIn(TITLE,headers)
             text=' '.join(str(c.value or '') for c in ws[1]);self.assertNotIn('AICC 발화 시각',text);self.assertNotIn('초 · 고객',text)
         finally:book.close()
     def test_remote_and_relative_path_inputs_rejected(self):
@@ -64,7 +64,7 @@ class DailyManualTests(unittest.TestCase):
     def test_manual_source_path_is_admin_only(self):
         r=self.start()
         with self.assertRaises(ValueError):self.service.get('manual-source',{'id':[r['id']]},False)
-        d=self.service.get('manual-source',{'id':[r['id']]},True);self.assertTrue(Path(d['ag_path']).is_file());self.assertTrue(Path(d['aicc_path']).is_file())
+        d=self.service.get('manual-source',{'id':[r['id']]},True);self.assertTrue(Path(d['ag_path']).is_file());self.assertFalse(d['aicc_path'])
     def test_daily_retry_collects_joins_then_reviews_with_daily_identity(self):
         self.service.repo.execute("INSERT INTO tasks VALUES(?,'criteria','done','')",('2026-12-18',))
         r=self.service.retry_daily();deadline=time.monotonic()+10

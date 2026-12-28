@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {showDesktopReport} from './desktopNotifications.js';
 
 const READ_KEY='voicebot-report-read',READ_EVENT='voicebot-report-read';
 const memory={};
@@ -65,10 +66,12 @@ export function useReportToast(latest,reads){
   if(previous.current!==null&&previous.current!==token)pendingChange.current=token;
   previous.current=token;
   if(!enabled){setToast(null);return}
-  if(!visible||document.querySelector('dialog[open]')||!shouldShowReportToast(latest,reads,toastedVersions(),pendingChange.current===token))return;
+  if(!shouldShowReportToast(latest,reads,toastedVersions(),pendingChange.current===token))return;
+  const nativeShown=showDesktopReport(latest);
+  if(!nativeShown&&(!visible||document.querySelector('dialog[open]')))return;
   const notified={...toastedVersions(),[latest.date]:latest.revision};toastedMemory[latest.date]=latest.revision;
   try{localStorage.setItem('voicebot-report-toasted',JSON.stringify(notified))}catch{}
-  pendingChange.current=null;setToast(latest);
+  pendingChange.current=null;if(!nativeShown)setToast(latest);
  },[latest,reads,enabled,visible]);
  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(null),12000);return()=>clearTimeout(timer)},[toast]);
  return {toast,dismiss:()=>setToast(null)};

@@ -7,10 +7,12 @@ def overview(path,parsed,offset=0,label='',labels=None):
     book=load_workbook(path,read_only=True,data_only=False)
     try:
         ws=book['개요'];header=parsed['summary_header'];columns=[text(c.value) for c in ws[header]]
+        add_label=labels is not None and '라벨' not in columns
+        if add_label:columns.append('라벨')
         result=[]
         for number,row in enumerate(ws.iter_rows(min_row=min(rows,default=header+1),max_row=max(rows,default=header)),min(rows,default=header+1)):
             call=rows.get(number)
-            if call:result.append({'call_id':call['call_id'],'sheet':call['sheet'],'cells':[text(c.value) for c in row]})
+            if call:result.append({'call_id':call['call_id'],'sheet':call['sheet'],'cells':[text(c.value) for c in row]+([(labels or {}).get(call['call_id'],'')] if add_label else [])})
         return {'columns':columns,'rows':result,'total':len(calls),'offset':offset}
     finally:book.close()
 

@@ -129,8 +129,10 @@ class QualityService:
         self.log('xlsx_imported',run_id=run['id'],total=len(parsed['calls']))
         return self.repo.run(run['id'])
 
-    def begin(self,day,version,mode='pipeline',source_run=None,force=False,review_limit=0,local_paths=None,analysis_kind='manual',analysis_day=''):
+    def begin(self,day,version,mode='pipeline',source_run=None,force=False,review_limit=0,local_paths=None,analysis_kind='manual',analysis_day='',ag_only=False,end_day=''):
         day=date.fromisoformat(day).isoformat();version=version_value(version)
+        end_day=date.fromisoformat(end_day or day).isoformat()
+        if end_day<day:raise QualityError('종료일은 시작일 이후로 지정하세요.')
         if type(review_limit) is not int or review_limit not in (0,10):raise QualityError('테스트 검수는 최대 10건만 지정할 수 있습니다.')
         if review_limit and mode not in ('pipeline','review'):raise QualityError('테스트는 검수 실행에만 적용할 수 있습니다.')
         if mode not in ('pipeline','collect','review','join'):raise QualityError('실행 방식을 확인하세요.')
@@ -143,10 +145,10 @@ class QualityService:
                 if not original['input_path']:raise QualityError('재검수할 원본 파일이 없습니다.')
                 if original['day']!=day or original['version']!=version:raise QualityError('원본의 날짜·버전이 요청과 다릅니다.')
                 input_path=original['input_path']
-            if not local_paths and mode!='collect' and (not source_run or not original.get('aicc_path')) and hasattr(self.collector,'validate_aicc_day'):self.collector.validate_aicc_day(day)
+            if not ag_only and not local_paths and mode!='collect' and (not source_run or not original.get('aicc_path')) and hasattr(self.collector,'validate_aicc_day'):self.collector.validate_aicc_day(day)
             if mode=='review' and not input_path and not local_paths:raise QualityError('검수할 원본 실행을 선택하세요.')
             run=self.new_run(day,version,input_path=input_path);self.active=run['id'];self.cancel=threading.Event()
-            self.repo.update(run['id'],review_limit=review_limit,analysis_kind=analysis_kind,analysis_day=analysis_day)
+            self.repo.update(run['id'],review_limit=review_limit,analysis_kind=analysis_kind,analysis_day=analysis_day,ag_only=int(ag_only),end_day=end_day)
             if source_run and original.get('aicc_path'):self.repo.update(run['id'],aicc_path=original['aicc_path'])
         threading.Thread(target=self.process,args=(run['id'],mode,force,local_paths),daemon=True,name='quality-review-pipeline').start()
         return self.repo.run(run['id'])
@@ -197,22 +199,25 @@ class QualityService:
                 if self.cancel.is_set():raise InterruptedError('수동 분석을 중단했습니다.')
                 folder=self.repo.root/'input'/run['day']/run['version'];folder.mkdir(parents=True,exist_ok=True)
                 ag=folder/('콜상담_'+ident[:12]+'.xlsx');uplus=folder/('상담이력_'+ident[:12]+'.csv')
-                shutil.copyfile(local_paths[0],ag);shutil.copyfile(local_paths[1],uplus);read_aicc(uplus)
-                self.repo.update(ident,input_path=self.repo.relative(ag),aicc_path=self.repo.relative(uplus));run=self.repo.run(ident)
+                shutil.copyfile(local_paths[0],ag)
+                fields={'input_path':self.repo.relative(ag)}
+                if len(local_paths)>1 and not run.get('ag_only'):
+                    shutil.copyfile(local_paths[1],uplus);read_aicc(uplus);fields['aicc_path']=self.repo.relative(uplus)
+                self.repo.update(ident,**fields);run=self.repo.run(ident)
             path=self.repo.file(run['input_path']) if run['input_path'] else None
             if path is None:
                 self.repo.update(ident,status='collecting')
                 path=self.repo.root/'input'/run['day']/run['version']/('콜기록_'+run['day'].replace('-','')+'_'+ident[:8]+'.xlsx')
-                self.collector.call('download',day=run['day'],version=run['version'],path=str(path),cancel=self.cancel)
+                self.collector.call('download',day=run['day'],version='' if run.get('ag_only') and run['version']=='all' else run['version'],end_day=run.get('end_day') or run['day'],path=str(path),cancel=self.cancel)
                 self.repo.update(ident,input_path=self.repo.relative(path))
-            parsed=read_calls(path,run['day'],run['version']);input_hash=hashlib.sha256(path.read_bytes()).hexdigest()
+            parsed=self.read_run_calls(path,run);input_hash=hashlib.sha256(path.read_bytes()).hexdigest()
             self.repo.update(ident,total=min(len(parsed['calls']),run.get('review_limit') or len(parsed['calls'])),source_total=len(parsed['calls']),input_hash=input_hash,status='downloaded')
             self.log('collection_verified',run_id=ident,total=len(parsed['calls']))
             if self.cancel.is_set():raise InterruptedError('사용자가 작업을 취소했습니다.')
             if mode=='collect':return
-            path=self.join_input(ident)
+            if not run.get('ag_only'):path=self.join_input(ident)
             if mode=='join':return
-            parsed=read_calls(path,run['day'],run['version']);input_hash=hashlib.sha256(path.read_bytes()).hexdigest()
+            parsed=self.read_run_calls(path,run);input_hash=hashlib.sha256(path.read_bytes()).hexdigest()
             self.repo.update(ident,input_hash=input_hash)
             criteria=Criteria(self.repo.root);criteria_hash=criteria.digest
             prompt_path=self.repo.root/'eval/prompt/review.md'
@@ -288,6 +293,16 @@ class QualityService:
             finally:
                 with self.lock:self.active=None
 
+    def read_run_calls(self,path,run):
+        if not run.get('ag_only'):return read_calls(path,run['day'],run['version'])
+        parsed=read_calls(path)
+        for call in parsed['calls']:
+            stamp=call.get('metadata',{}).get('시각','')
+            if stamp and not run['day']<=stamp[:10]<=(run.get('end_day') or run['day']):raise QualityError('콜상담 데이터에 지정한 기간 밖의 대화가 있습니다.')
+            version=call.get('metadata',{}).get('에이전트 버전','')
+            if run['version']!='all' and version and version!=run['version']:raise QualityError('콜상담 데이터의 버전이 지정한 버전과 다릅니다.')
+        return parsed
+
     def save_checkpoint(self,ident,path,parsed,ordered,criteria_hash,status=None,error=''):
         run=self.repo.run(ident);limit=run.get('review_limit') or 0
         results=[]
@@ -301,7 +316,7 @@ class QualityService:
         self.repo.update(ident,status='writing')
         suffix='테스트10건' if limit else '중간검수' if status else '검수'
         output=self.repo.root/'output'/run['day']/run['version']/('콜기록_'+run['day'].replace('-','')+'_'+run['version']+'_'+suffix+'_'+ident[:8]+'.xlsx')
-        stats=write_review(path,output,parsed,results,criteria_hash)
+        stats=write_review(path,output,parsed,results,criteria_hash,include_timing=not run.get('ag_only'))
         final=status or ('test_complete' if limit else 'partial' if stats['failed'] else 'complete')
         self.repo.update(ident,status=final,output_path=self.repo.relative(output),stats=json.dumps(stats,ensure_ascii=False),error=error)
         self.log('workbook_saved',run_id=ident,total=stats['total'],good=stats['good'],bad=stats['bad'],failed=stats['failed'],pending=stats['pending'],excluded=stats['excluded'],status=final)
@@ -342,7 +357,9 @@ class QualityService:
             except Exception as error:self.log('scheduler_failed',error_type=type(error).__name__)
 
     def timed_output(self,run):
-        source=self.repo.file(run['output_path']);_,parsed,_=self.report_source(run)
+        source=self.repo.file(run['output_path'])
+        if run.get('ag_only'):return source
+        _,parsed,_=self.report_source(run)
         original=self.repo.file(run.get('joined_path') or run['input_path'])
         stamp=hashlib.sha256((str(source)+str(source.stat().st_mtime_ns)+str(original.stat().st_mtime_ns)+'inline-review-export-3-no-json').encode()).hexdigest()[:16]
         target=self.repo.root/'output'/'timing-exports'/(source.stem+'_'+stamp+'.xlsx')
@@ -430,7 +447,7 @@ class QualityService:
             settings=self.repo.settings();config,key=shared_connection()
             return {'today':today,'yesterday':(self.clock().date()-timedelta(days=1)).isoformat(),'server_time':self.clock().isoformat(),'aicc_connection':self.collector.aicc_status() if hasattr(self.collector,'aicc_status') else {'status':'unverified','message':'AICC 연결 미확인'},
                     'version':versions[0] if versions else None,'connection':self.collector.status(),'operation':self.operation,'settings':settings,
-                    'can_manage':local,'key_saved':bool(key),'api_provider':config.get('provider'),'api_deployment':config.get('deployment'),
+                    'can_manage':local,'can_analyze_dates':True,'manual_ag_only':True,'live_dashboard':True,'key_saved':bool(key),'api_provider':config.get('provider'),'api_deployment':config.get('deployment'),
                     'criteria_refreshing':self.criteria_refreshing,'criteria_task':next(iter(self.repo.query("SELECT * FROM tasks WHERE day=? AND name='criteria'",(today,))),None),
                     'api_wait':self.wait_status(),'active':self.repo.run(self.active) if self.active else None,'paths':{name:str(self.repo.root/path) for name,path in {'criteria':'eval/base_doc','prompt':'eval/prompt/review.md','input':'input','joined':'joined','output':'output','database':'monitoring.sqlite3'}.items()},
                     'tasks':self.repo.query('SELECT * FROM tasks ORDER BY day DESC,name LIMIT 20')}
@@ -461,10 +478,16 @@ class QualityService:
             if not call:raise QualityError('대화를 찾을 수 없습니다.',404)
             result=detail(path,call,offset)
             judgments=self.repo.query('SELECT payload FROM judgments WHERE run_id=? AND call_id=?',(run['id'],call['call_id']))
-            result.update(payload=json.loads(judgments[0]['payload']) if judgments else None,intervals=intervals(call))
+            result.update(payload=json.loads(judgments[0]['payload']) if judgments else None,intervals=[] if run.get('ag_only') else intervals(call),show_timing=not bool(run.get('ag_only')))
             return result
         if action=='dashboard':
             all_runs=self.repo.query("SELECT * FROM runs WHERE status IN ('complete','partial','cancelled','test_complete','failed') AND stats IS NOT NULL ORDER BY created_at DESC,rowid DESC")
+            active_rows=self.repo.query("SELECT * FROM runs WHERE status IN ('reviewing','cancelling','writing') AND input_path IS NOT NULL ORDER BY created_at DESC,rowid DESC")
+            for active in active_rows:
+                judgments=[json.loads(row['payload']) for row in self.repo.query('SELECT payload FROM judgments WHERE run_id=?',(active['id'],))]
+                stats=stats_for(judgments);stats['total']=active.get('source_total') or active['total'];stats['pending']=max(0,active['total']-len(judgments));stats['excluded']=max(0,stats['total']-active['total'])
+                active['stats']=json.dumps(stats);active['live']=True
+            all_runs=active_rows+all_runs
             all_runs=self.scoped_runs(all_runs,value('scope'))
             runs=[r for r in all_runs if not r.get('review_limit') and r['status'] in ('complete','partial')]
             history_key=tuple(r['id'] for r in runs[:1000])
@@ -496,7 +519,7 @@ class QualityService:
                     if 'detail_labels' not in selected_stats:selected_stats=stats_for([json.loads(r['payload']) for r in self.repo.query('SELECT payload FROM judgments WHERE run_id=?',(selected['id'],))])
                     if len(self.stats_cache)>=4:self.stats_cache.pop(next(iter(self.stats_cache)))
                     self.stats_cache[stats_key]=selected_stats
-            timing=self.report_source(selected)[2] if selected else None
+            timing=self.report_source(selected)[2] if selected and not selected.get('ag_only') else None
             return {'run':{**selected,'stats':selected_stats} if selected else None,'timing':timing,'insights':insights,'trend':sorted(trend.values(),key=lambda r:r['day'])[-14:],
                     'versions':sorted({r['version'] for r in self.repo.query('SELECT DISTINCT version FROM runs')}),'days':sorted({r['day'] for r in all_runs},reverse=True)}
         if action=='criteria':
@@ -508,7 +531,12 @@ class QualityService:
         raise QualityError('Not found',404)
 
     def post(self,action,body,local):
-        if not local:raise QualityError('수집·검수 실행과 연결 설정은 서버 PC에서 진행하세요.',403)
+        if action=='start-range':
+            if not isinstance(body,dict):raise QualityError('요청 형식을 확인하세요.')
+            start=date.fromisoformat(body.get('start_day','')).isoformat();end=date.fromisoformat(body.get('end_day','')).isoformat()
+            if start>end or end>self.clock().date().isoformat():raise QualityError('시작·종료일을 확인하세요. 미래 날짜는 선택할 수 없습니다.')
+            return self.begin(start,'all','pipeline',review_limit=body.get('review_limit',0),ag_only=True,end_day=end)
+        if not local:raise QualityError('로컬 파일 분석과 연결 설정은 서버 PC에서 진행하세요.',403)
         if not isinstance(body,dict):raise QualityError('요청 형식을 확인하세요.')
         if action in ('credentials','credentials/delete'):
             if self.active or self.operation.get('status')=='running' or self.criteria_refreshing:raise QualityError('작업 완료 후 로그인 정보를 변경하세요.',409)
@@ -525,14 +553,14 @@ class QualityService:
             settings.update(schedule_enabled=enabled,workers=workers);atomic_json(self.repo.root/'settings.json',settings);return {'ok':True}
         if action=='start-local':
             paths=[]
-            for field,suffix in (('ag_path','.xlsx'),('aicc_path','.csv')):
+            for field,suffix in (('ag_path','.xlsx'),):
                 raw=body.get(field)
-                if not isinstance(raw,str) or not raw.strip():raise QualityError('콜상담 XLSX와 상담이력 CSV의 전체 경로를 입력하세요.')
+                if not isinstance(raw,str) or not raw.strip():raise QualityError('콜상담 XLSX의 전체 경로를 입력하세요.')
                 path=Path(raw.strip().strip('"'))
                 if not path.is_absolute() or path.suffix.lower()!=suffix or not path.is_file():raise QualityError('서버 PC에서 읽을 수 있는 '+suffix+' 파일의 전체 경로를 확인하세요.')
                 if not 0<path.stat().st_size<=100*1024**2:raise QualityError('원본 파일은 비어 있지 않은 100MB 이하 파일이어야 합니다.')
                 paths.append(path.resolve())
-            return self.begin(body.get('day',''),body.get('version',''),'review',force=body.get('force') is True,review_limit=body.get('review_limit',0),local_paths=paths,analysis_kind='manual')
+            return self.begin(body.get('day',''),body.get('version',''),'review',force=body.get('force') is True,review_limit=body.get('review_limit',0),local_paths=paths,analysis_kind='manual',ag_only=True)
         if action=='start':return self.begin(body.get('day',''),body.get('version',''),body.get('mode','pipeline'),body.get('source_run'),body.get('force') is True,body.get('review_limit',0))
         if action=='cancel':
             with self.lock:

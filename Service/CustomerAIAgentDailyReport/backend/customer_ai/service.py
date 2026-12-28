@@ -12,4 +12,7 @@ def build_daily(config, key, force=False):
         if existing and not force:
             return existing
         sources, notes = collect(day, config=config, key=key)
+        from .audience_extraction import extract_metrics
+        metrics=extract_metrics(config,key,sources,day)
+        if sources:object.__setattr__(sources[0],'_audience_metrics',metrics)
         return save_report(generate(config, key, sources, notes, day, "local"), replace=force)

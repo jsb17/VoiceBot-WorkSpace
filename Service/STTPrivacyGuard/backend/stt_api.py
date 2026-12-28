@@ -215,8 +215,10 @@ class PrivacyService:
             self.uploads.pop(ident, None)
 
     def inspect(self, owner, body, kind, local=False):
+        if not local:raise PrivacyError('직원은 배포용 프로그램을 내려받아 본인 PC에서 검사하세요.',403)
+        if body.get('upload_id'):raise PrivacyError('파일 업로드 기능은 사용하지 않습니다.',403)
         rules = self.store.snapshot()
-        upload_id = body.get('upload_id')
+        upload_id = None
         source = None
         if kind == 'single':
             text = body.get('text', '')
@@ -224,9 +226,9 @@ class PrivacyService:
                 raise PrivacyError('검사할 내용을 1~100,000자로 입력하세요.')
         elif upload_id:
             source = self.upload_folder(owner, upload_id)
-        elif kind in ('folder', 'import') and local:
+        elif kind in ('folder', 'import', 'batch') and local:
             source = Path(body.get('source', '')).resolve()
-            if not body.get('source') or not source.is_dir():
+            if not body.get('source') or not (source.is_dir() or source.is_file() and kind in ('folder','batch')):
                 raise PrivacyError('서버 PC의 문서 폴더를 확인하세요.')
         else:
             raise PrivacyError('검사할 파일 또는 폴더를 선택하세요.')
@@ -248,7 +250,7 @@ class PrivacyService:
                 self.store.audit('한 건 검사', count=1, findings=len(result['findings']), rules_version=fingerprint(rules))
                 return {'results': [result], 'notes': [], 'rules_version': fingerprint(rules)}
             if kind == 'batch':
-                files = [p for p in source.rglob('*') if p.is_file()]
+                files = [source] if source.is_file() else [p for p in source.rglob('*') if p.is_file()]
                 if len(files) != 1:
                     raise PrivacyError('템플릿 파일은 한 개씩 선택하세요.')
                 records, notes = read_records(files[0])
@@ -264,9 +266,20 @@ class PrivacyService:
                     output = Path(body['output'])
                     if not output.is_absolute():
                         raise PrivacyError('결과 폴더는 전체 경로로 입력하세요.')
-                result = scan_folder(source, output, rules, recursive=body.get('recursive', True),
-                    first_row_header=body.get('first_row_header', True), extensions=body.get('extensions'),
-                    progress=progress, cancel=cancel, detail_progress=lambda message: job.update(phase=message))
+                if source.is_file():
+                    local_input=self.job_root(owner,job['id'])/'selected-file';local_input.mkdir()
+                    shutil.copy2(source,local_input/source.name);scan_source=local_input
+                else:scan_source=source
+                try:
+                    result = scan_folder(scan_source, output, rules, recursive=body.get('recursive', True),
+                        first_row_header=body.get('first_row_header', True), extensions=body.get('extensions'),
+                        progress=progress, cancel=cancel, detail_progress=lambda message: job.update(phase=message))
+                    if source.is_file():
+                        result['mapping']={key:str(source) for key in result['mapping']}
+                        from guard.documents import write_report
+                        write_report(Path(result['folder']),result['report'],result['mapping'])
+                finally:
+                    if scan_source!=source:remove_owned(scan_source,self.job_root(owner,job['id']))
                 # Browser uploads contain a common root folder. Keep paths relative to that selection.
                 if upload_id:
                     result['mapping'] = {key: Path(value).relative_to(source).as_posix() for key, value in result['mapping'].items()}
@@ -294,9 +307,10 @@ class PrivacyService:
 
     def get(self, action, query, owner, local):
         value = lambda name, default='': query.get(name, [default])[0]
+        if not local and action!='status':raise PrivacyError('웹 검사·이력·기준 관리는 서버 PC에서만 사용할 수 있습니다.',403)
         if action == 'status':
             rules = self.store.snapshot()
-            return {'version': VERSION, 'admin_configured': bool(self.store.config.get('admin')), 'can_select_server_folder': local,
+            return {'version': VERSION, 'admin_configured': bool(self.store.config.get('admin')), 'can_select_server_folder': local,'local_path_inputs':True,'installer_ready':(Path(__file__).resolve().parents[1]/'distribution/STTPrivacyGuard-Setup-1.4.3.exe').is_file(),
                     'rule_count': len(rules), 'active_rules': sum(bool(r['enabled']) for r in rules), 'sample': SAMPLE,
                     'styles': STYLES, 'scenarios': SCENARIOS, 'steps': STEPS, 'narration': NARRATION, 'limits': LIMITS,
                     'purpose': PURPOSE, 'overview': OVERVIEW, 'guide': GUIDE, 'guides':{'batch':BATCH_GUIDE,'limits':LIMITS_GUIDE.replace('설치 폴더의 data에는 관리자 기준·설정·즐겨찾기·이력이 있습니다. 업데이트 시 보존합니다.', 'Service/STTPrivacyGuard/db에 기준·설정·이력을 보관하며 검사 결과는 브라우저별로 구분합니다.').replace('관리자 인증은 기준 변경과 업데이트 설정에 적용합니다.', '관리자 인증은 기준 변경에 적용합니다.'),'screen':SCREEN_GUIDE,'start':START_GUIDE}}
@@ -338,6 +352,8 @@ class PrivacyService:
     def post(self, action, body, owner, local):
         if not isinstance(body, dict):
             raise PrivacyError('요청 형식을 확인하세요.')
+        if not local:raise PrivacyError('직원은 배포용 프로그램을 내려받아 본인 PC에서 검사하세요.',403)
+        if action.startswith('uploads/') or body.get('upload_id'):raise PrivacyError('파일 업로드 기능은 사용하지 않습니다.',403)
         token = body.get('admin_token', '')
         if action == 'admin/create':
             if not local:
@@ -418,6 +434,10 @@ class PrivacyService:
         raise PrivacyError('Not found', 404)
 
     def download(self, query, owner):
+        if query.get('kind',[''])[0]=='installer':
+            path=Path(__file__).resolve().parents[1]/'distribution/STTPrivacyGuard-Setup-1.4.3.exe'
+            if not path.is_file():raise PrivacyError('설치 파일을 찾을 수 없습니다.',404)
+            return path,'application/octet-stream',path.name
         value = lambda name, default='': query.get(name, [default])[0]
         kind = value('kind')
         if kind == 'template':
