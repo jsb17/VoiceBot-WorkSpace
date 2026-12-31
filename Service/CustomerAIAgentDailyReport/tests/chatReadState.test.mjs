@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {completedIds,unreadIds,parseSeen,readKey,REMINDER_INTERVAL_MS} from '../frontend/chatReadState.js';
+const view={thread:{id:'my-room',mine:true},messages:[{id:'a',status:'complete'},{id:'b',status:'running'},{id:'c',status:'failed'},{id:'d',status:'complete'}]};
+assert.deepEqual(completedIds(view,'my-room'),['a','d']);
+assert.deepEqual(unreadIds(completedIds(view,'my-room'),['a']),['d']);
+assert.deepEqual(unreadIds(completedIds(view,'my-room'),['a','d']),[]);
+assert.deepEqual(completedIds({...view,thread:{id:'my-room',mine:false}},'my-room'),[]);
+assert.deepEqual(completedIds(view,'different-room'),[]);
+assert.deepEqual(parseSeen('{broken'),[]);
+assert.deepEqual(parseSeen('null'),[]);
+assert.deepEqual(parseSeen('["a",0,null]'),['a']);
+assert.notEqual(readKey('2026-12-30','rev','room'),readKey('2026-12-31','rev','room'));
+assert.notEqual(readKey('2026-12-31','rev','room'),readKey('2026-12-31','other','room'));
+assert.notEqual(readKey('2026-12-31','rev','room'),readKey('2026-12-31','rev','other-room'));
+assert.equal(REMINDER_INTERVAL_MS,60_000);
+console.log('Unread ownership, date isolation, read receipts and one-minute reminders passed');

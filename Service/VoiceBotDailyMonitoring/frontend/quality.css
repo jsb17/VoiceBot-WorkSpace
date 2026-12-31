@@ -20,3 +20,11 @@
 .qm-login-settings{grid-column:1/-1}.qm-login-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.qm-login-account{padding:20px;border:1px solid #e8dbc8;border-radius:12px;background:#fffcf7}.qm-login-account h3{margin:0 0 18px;font-size:16px;color:#73512c}.qm-login-fields{border:0;margin:0;padding:0;display:grid;gap:16px}.qm-login-fields>label:not(.qm-check){display:grid;gap:8px;font-size:12px;color:#8f785f}.qm-login-fields input:not([type=checkbox]){width:100%;min-width:0}.qm-login-account .qm-help{margin:0}@media(max-width:800px){.qm-login-grid{grid-template-columns:1fr}}
 
 .qm-chart-grid.qm-no-timing{grid-template-columns:1fr}
+
+.qm-criteria-refresh{display:grid;gap:7px;padding:16px 18px;background:#effaf5;border:1px solid #bbdfcf;border-radius:12px;margin:14px 0;color:#21523f}.qm-criteria-refresh.failed{background:#fff4f1;border-color:#efb8aa;color:#98382b}.qm-criteria-refresh span,.qm-criteria-refresh small{font-size:13px}.qm-criteria-refresh p{margin:0;white-space:pre-wrap}.qm-criteria-files li>div{display:grid;gap:6px;overflow-wrap:anywhere}.qm-setting-tabs{flex-wrap:wrap}
+
+.qm-trend-order{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;font-weight:600}.qm-trend-order select{border:1px solid #d8c7bc;border-radius:9px;padding:9px 14px;background:#fff}.qm-trend-order small{font-weight:400;color:#77675a}
+
+.qm-manual-history{margin:16px 0}.qm-manual-history>summary{cursor:pointer;padding:14px 18px;border:1px solid #decfbf;border-radius:10px;background:#fffaf2;font-weight:600}.qm-manual-history[open]>.qm-panel{margin-top:10px}
+
+.qm-form-grid.qm-local-paths{grid-template-columns:minmax(0,1fr);width:100%;gap:20px}.qm-local-paths label{min-width:0;max-width:none;width:100%}.qm-local-paths input{box-sizing:border-box;width:100%;min-width:0}.qm-local-submit{display:flex;justify-content:flex-start;margin-top:16px}

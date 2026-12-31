@@ -38,20 +38,34 @@ class WebIntegrationTests(unittest.TestCase):
             self.service.upload_file(self.owner, ident, name, len(raw), io.BytesIO(raw))
         return ident
 
-    def test_single_engine_export_and_browser_isolation(self):
+    def test_single_engine_copy_only_and_browser_isolation(self):
         job = self.wait(self.service.post('single', {'text': SAMPLE}, self.owner, True))
         result = self.service.result(self.owner, job['id'])
         self.assertNotIn('010-2345-6789', result['results'][0]['output'])
         self.assertIn('[고객]', result['results'][0]['output'])
+        self.assertEqual(result['source_text'], SAMPLE)
+        self.assertNotIn(SAMPLE, (self.service.job_root(self.owner,job['id'])/'job.json').read_text(encoding='utf-8'))
+        reloaded=PrivacyService(self.service.root)
+        self.assertEqual(reloaded.get('result',{'id':[job['id']]},self.owner,True)['result']['source_text'],SAMPLE)
+        with self.assertRaises(PrivacyError):reloaded.get('result',{'id':[job['id']]},'different-browser',True)
+        with self.assertRaises(PrivacyError):reloaded.get('result',{'id':[job['id']]},self.owner,False)
         with self.assertRaises(PrivacyError):
             self.service.get('result', {'id': [job['id']]}, 'different-browser', False)
         self.assertEqual(self.service.list_jobs('different-browser'), [])
-        for extension in ('csv', 'txt', 'json'):
-            path, _, _ = self.service.download({'id': [job['id']], 'kind': ['export'], 'format': [extension]}, self.owner)
-            self.assertTrue(path.exists())
-            self.assertNotIn('010-2345-6789', path.read_text(encoding='utf-8-sig'))
+        artifacts = self.service.job_root(self.owner, job['id']) / 'artifacts'
+        before = {str(p.relative_to(artifacts)) for p in artifacts.rglob('*')}
+        for query in (
+            *({'kind':['export'],'format':[ext]} for ext in ('csv','txt','json')),
+            {'kind':['zip']}, {'file':['STT_개인정보처리결과.csv']},
+        ):
+            with self.assertRaisesRegex(PrivacyError,'파일 저장은 제공하지 않습니다'):
+                self.service.download({'id':[job['id']],**query},self.owner)
+        self.assertEqual({str(p.relative_to(artifacts)) for p in artifacts.rglob('*')},before)
+        self.assertEqual(self.service.get('result',{'id':[job['id']]},self.owner,True)['result']['results'][0]['output'], result['results'][0]['output'])
         protected = self.service.job_root(self.owner, job['id']) / 'result.protected.json'
         self.assertNotIn('검토 필요', protected.read_text(encoding='utf-8'))
+        self.assertNotIn(SAMPLE, protected.read_text(encoding='utf-8'))
+        self.assertNotIn('홍길동',json.dumps(self.service.get('history',{'menu':['single']},self.owner,True),ensure_ascii=False))
 
     def test_template_upload_cleanup_and_pagination(self):
         rows = '상담내용\n' + '\n'.join('연락처 010-2345-6789입니다.' for _ in range(51))
@@ -79,7 +93,8 @@ class WebIntegrationTests(unittest.TestCase):
         with self.assertRaises(PrivacyError):
             self.service.post('admin/create', {'password': 'test-password-long'}, self.owner, False)
         token = self.service.post('admin/create', {'password': 'test-password-long'}, self.owner, True)['token']
-        job = self.wait(self.service.post('single', {'text': SAMPLE}, self.owner, True))
+        source=Path(self.temporary.name)/'stale-batch.txt';source.write_text(SAMPLE,encoding='utf-8')
+        job = self.wait(self.service.post('batch', {'source':str(source)}, self.owner, True))
         self.service.post('rules/toggle', {'id': 'email', 'reason': 'synthetic test', 'admin_token': token}, self.owner, True)
         with self.assertRaises(PrivacyError):
             self.service.download({'id': [job['id']], 'kind': ['export'], 'format': ['csv']}, self.owner)

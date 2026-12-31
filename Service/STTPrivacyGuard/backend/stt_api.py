@@ -15,13 +15,13 @@ import time
 import zipfile
 from urllib.parse import quote
 
-from guard import VERSION, RELEASES
+from guard import VERSION
 from guard.engine import scan, fingerprint, duplicate_checks, matches_for, validate_rule
 from guard.files import SAMPLE, read_records, batch_scan, export_results, save_template
 from guard.storage import Store, atomic_json, protect, now
 from guard.rules import SOURCES
 from guard.masking import STYLES, spans_for
-from guard.documents import scan_folder, load_folder_result, OUTPUT_MARKER
+from guard.documents import scan_folder, load_folder_result, OUTPUT_MARKER, SUPPORTED
 from guard.screen_copy import BATCH_GUIDE, LIMITS_GUIDE, SCREEN_GUIDE, START_GUIDE
 from guard.simulation import Simulation, SCENARIOS, STEPS, NARRATION, LIMITS, PURPOSE, OVERVIEW, GUIDE
 
@@ -130,6 +130,9 @@ class PrivacyService:
     def finish(self, owner, job, result):
         with self.lock:
             protected_write(self.job_root(owner, job['id']) / 'result.protected.json', result)
+            report=result.get('report')
+            count=len(result['results']) if isinstance(result.get('results'),list) else report.get('total') if isinstance(report,dict) else None
+            if isinstance(count,int):job['result_count']=count
             job.update(status='cancelled' if job['cancel'].is_set() else 'complete', completed_at=now(), phase='처리 완료')
             self.save(owner, job)
 
@@ -247,8 +250,8 @@ class PrivacyService:
             if kind == 'single':
                 result = scan(text, rules, cancel).safe_dict()
                 result.update(index=1, source_row=1)
-                self.store.audit('한 건 검사', count=1, findings=len(result['findings']), rules_version=fingerprint(rules))
-                return {'results': [result], 'notes': [], 'rules_version': fingerprint(rules)}
+                self.store.audit('직접 검사', count=1, findings=len(result['findings']), rules_version=fingerprint(rules))
+                return {'results': [result], 'source_text': text, 'notes': [], 'rules_version': fingerprint(rules)}
             if kind == 'batch':
                 files = [source] if source.is_file() else [p for p in source.rglob('*') if p.is_file()]
                 if len(files) != 1:
@@ -272,7 +275,7 @@ class PrivacyService:
                 else:scan_source=source
                 try:
                     result = scan_folder(scan_source, output, rules, recursive=body.get('recursive', True),
-                        first_row_header=body.get('first_row_header', True), extensions=body.get('extensions'),
+                        first_row_header=body.get('first_row_header', True), extensions=SUPPORTED,
                         progress=progress, cancel=cancel, detail_progress=lambda message: job.update(phase=message))
                     if source.is_file():
                         result['mapping']={key:str(source) for key in result['mapping']}
@@ -285,7 +288,7 @@ class PrivacyService:
                     result['mapping'] = {key: Path(value).relative_to(source).as_posix() for key, value in result['mapping'].items()}
                     from guard.documents import write_report
                     write_report(Path(result['folder']), result['report'], result['mapping'])
-                self.store.audit('폴더 문서 검사', count=result['report']['total'], findings=sum(r.get('findings', 0) for r in result['report']['results']), rules_version=fingerprint(rules))
+                self.store.audit('파일 검사', count=result['report']['total'], findings=sum(r.get('findings', 0) for r in result['report']['results']), rules_version=fingerprint(rules))
                 if output != artifacts:
                     saved = artifacts / Path(result['folder']).name
                     shutil.copytree(result['folder'], saved)
@@ -316,7 +319,7 @@ class PrivacyService:
                     'purpose': PURPOSE, 'overview': OVERVIEW, 'guide': GUIDE, 'guides':{'batch':BATCH_GUIDE,'limits':LIMITS_GUIDE.replace('설치 폴더의 data에는 관리자 기준·설정·즐겨찾기·이력이 있습니다. 업데이트 시 보존합니다.', 'Service/STTPrivacyGuard/db에 기준·설정·이력을 보관하며 검사 결과는 브라우저별로 구분합니다.').replace('관리자 인증은 기준 변경과 업데이트 설정에 적용합니다.', '관리자 인증은 기준 변경에 적용합니다.'),'screen':SCREEN_GUIDE,'start':START_GUIDE}}
         if action == 'preferences':
             path = self.owner_root(owner) / 'document-settings.protected.json'
-            return {'settings': protected_read(path) if path.exists() else Store._document_settings({})}
+            return {'settings': {**(protected_read(path) if path.exists() else Store._document_settings({})), 'extensions': sorted(SUPPORTED)}}
         if action == 'rules':
             return {'rules': self.store.snapshot(), 'sources': SOURCES}
         if action == 'jobs':
@@ -331,8 +334,8 @@ class PrivacyService:
                 offset = max(0, int(value('offset', '0')))
                 return {'result': {**result, 'results': result['results'][offset:offset+50], 'total': len(result['results']), 'offset': offset}}
             artifacts = self.job_root(owner, value('id')) / 'artifacts'
-            result['files'] = [{'name': p.relative_to(artifacts).as_posix(), 'size': p.stat().st_size}
-                               for p in artifacts.rglob('*') if p.is_file() and not p.is_symlink()]
+            paths = self.masked_result_paths(result, artifacts) if self.job(owner, value('id'))['kind'] in ('folder','import') else [p for p in artifacts.rglob('*') if p.is_file() and not p.is_symlink()]
+            result['files'] = [{'name': p.relative_to(artifacts).as_posix(), 'size': p.stat().st_size} for p in paths]
             return {'result': result}
         if action == 'detail':
             result = self.result(owner, value('id'))
@@ -342,11 +345,22 @@ class PrivacyService:
             return {'result': result['results'][index]}
         if action == 'history':
             offset = max(0, int(value('offset', '0')))
-            records = list(reversed(self.store.history()))
+            menu=value('menu')
+            if menu in ('single','batch','folder'):
+                kinds={'single':{'single'},'batch':{'batch'},'folder':{'folder','import'}}[menu]
+                names={'single':'직접 검사','batch':'템플릿 파일 검사','folder':'파일 검사','import':'이전 결과 열기'}
+                records=[{'id':j['id'],'at':j['started_at'],'action':names[j['kind']],
+                          'count':j.get('result_count',j.get('total') or (1 if j['kind']=='single' else None)),'status':j['status']}
+                         for j in self.list_jobs(owner) if j['kind'] in kinds]
+            elif menu=='master':
+                records=[{**r,'count':1,'status':('ON' if r['enabled'] else 'OFF') if 'enabled' in r else r.get('status','저장 완료')}
+                         for r in reversed(self.store.history()) if r['action'] in ('관리자 기준 저장','관리자 기준 삭제','검사 기준 ON/OFF')]
+            elif menu:raise PrivacyError('이력 메뉴를 확인하세요.')
+            else:records=list(reversed(self.store.history()))
             search = value('q')
             if search:
                 records = [r for r in records if search.casefold() in json.dumps(r, ensure_ascii=False).casefold()]
-            return {'records': records[offset:offset+50], 'total': len(records), 'offset': offset, 'releases': RELEASES}
+            return {'records': records[offset:offset+50], 'total': len(records), 'offset': offset}
         raise PrivacyError('Not found', 404)
 
     def post(self, action, body, owner, local):
@@ -378,8 +392,13 @@ class PrivacyService:
         if action == 'rules/toggle':
             self.store.toggle_rule(token, body.get('id'), body.get('reason', ''))
             return {'ok': True}
+        if action == 'rules/delete':
+            self.store.delete_rule(token, body.get('id'), body.get('reason', ''))
+            return {'ok': True}
         if action == 'preferences':
-            settings = Store._document_settings(body.get('settings', {}))
+            value = body.get('settings', {})
+            if not isinstance(value, dict):raise PrivacyError('검사 옵션 형식을 확인하세요.')
+            settings = Store._document_settings({**value, 'extensions': sorted(SUPPORTED)})
             protected_write(self.owner_root(owner) / 'document-settings.protected.json', settings)
             return {'settings': settings}
         if action == 'uploads/discard':
@@ -433,6 +452,17 @@ class PrivacyService:
             return self.public_job(job)
         raise PrivacyError('Not found', 404)
 
+    @staticmethod
+    def masked_result_paths(result, artifacts):
+        if not isinstance(result, dict):return []
+        paths=[]
+        for record in (result.get('report') or {}).get('results', []):
+            name=record.get('output')
+            if not isinstance(name,str) or not name or Path(name).name!=name or Path(name).suffix.lower() not in SUPPORTED:continue
+            path=artifacts / result.get('folder','') / name
+            if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(artifacts.resolve()):paths.append(path)
+        return list(dict.fromkeys(paths))
+
     def download(self, query, owner):
         if query.get('kind',[''])[0]=='installer':
             path=Path(__file__).resolve().parents[1]/'distribution/STTPrivacyGuard-Setup-1.4.3.exe'
@@ -446,6 +476,8 @@ class PrivacyService:
             return temp, 'text/csv; charset=utf-8', '상담STT_템플릿.csv'
         ident = value('id')
         job = self.job(owner, ident)
+        if job['kind'] == 'single':
+            raise PrivacyError('직접 검사 결과는 화면에서 확인하거나 복사해 주세요. 파일 저장은 제공하지 않습니다.', 403)
         folder = self.job_root(owner, ident) / 'artifacts'
         if job['status'] in ('running', 'waiting'):
             raise PrivacyError('작업이 완료된 뒤 내려받으세요.', 409)
@@ -460,23 +492,27 @@ class PrivacyService:
             export_results(path, result['results'], result.get('notes', []))
             self.store.audit('처리 결과 저장', count=len(result['results']), status='원문 제외')
             return path, mimetypes.guess_type(path.name)[0] or 'application/octet-stream', path.name
+        output_only = job['kind'] in ('folder', 'import')
+        masked_paths = self.masked_result_paths(result, folder) if output_only else []
         if kind == 'zip':
-            path = folder.parent / 'STT_검사결과.zip'
+            if output_only and not masked_paths:raise PrivacyError('다운로드할 마스킹 결과 파일이 없습니다.',404)
+            path = folder.parent / ('STT_마스킹결과.zip' if output_only else 'STT_검사결과.zip')
             # Immutable completed job outputs; write the archive on disk, not in RAM.
             with self.archive_lock:
                 if not path.exists():
                     temp = path.with_suffix('.zip.tmp')
                     try:
                         with zipfile.ZipFile(temp, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-                            for file in folder.rglob('*'):
+                            for file in (masked_paths if output_only else folder.rglob('*')):
                                 if file.is_file() and not file.is_symlink():
                                     archive.write(file, file.relative_to(folder).as_posix())
                         os.replace(temp, path)
                     finally:
                         temp.unlink(missing_ok=True)
-            return path, 'application/zip', 'STT_검사결과_' + ident[:8] + '.zip'
+            return path, 'application/zip', ('STT_마스킹결과_' if output_only else 'STT_검사결과_') + ident[:8] + '.zip'
         name = value('file')
         path = (folder / name).resolve()
+        if output_only and path not in {p.resolve() for p in masked_paths}:raise PrivacyError('마스킹 결과 파일만 다운로드할 수 있습니다.',404)
         if not name or not path.is_relative_to(folder.resolve()) or not path.is_file() or path.is_symlink():
             raise PrivacyError('파일을 찾을 수 없습니다.', 404)
         if path.suffix.lower() not in ('.csv', '.txt', '.json', '.docx', '.xlsx'):

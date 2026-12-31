@@ -75,12 +75,12 @@ def test_disabled_no_delivery_and_success_only_once_per_day_even_new_revision(sa
     engine.deliver(value,'v1');engine.deliver(value,'v2')
     # A new engine simulates a restarted server. A new revision is not a resend.
     mailer.Mailer().deliver(value,'v3')
-    assert smtp.send_message.call_count==2
+    assert smtp.send_message.call_count==1
     assert deliveries()==[('one@lge.com','sent'),('two@lge.com','sent')]
-    assert smtp.send_message.call_args_list[0].kwargs['to_addrs']==['one@lge.com']
+    assert smtp.send_message.call_args_list[0].kwargs['to_addrs']==['one@lge.com','two@lge.com']
 
 
-def test_removed_recipient_and_off_checked_before_next_recipient(sample,monkeypatch):
+def test_off_after_batch_submission_prevents_later_batches(sample,monkeypatch):
     value=configured(monkeypatch);smtp=Mock()
     def stop(*a,**k):report_db.save_state('mail-settings',{**value,'enabled':False});return {}
     smtp.send_message.side_effect=stop;monkeypatch.setattr(mailer,'transport',lambda *a:smtp)
@@ -94,7 +94,7 @@ def test_failures_and_unknown_are_persisted_no_automatic_resend(sample,monkeypat
     monkeypatch.setattr(mailer,'transport',lambda *a:smtp)
     engine=mailer.Mailer();value=sample.model_dump(mode='json')
     engine.deliver(value,'v1');engine.deliver(value,'v1')
-    assert smtp.send_message.call_count==2
+    assert smtp.send_message.call_count==1
     assert all(status=='uncertain' for _,status in deliveries())
     assert 'private-response' not in json.dumps(engine.settings())
     monkeypatch.setattr(engine,'start_due',Mock());engine.retry_failed()

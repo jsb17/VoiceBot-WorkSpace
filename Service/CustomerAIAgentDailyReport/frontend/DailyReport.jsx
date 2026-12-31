@@ -1,3 +1,4 @@
+import ReportChat from './ReportChat.jsx';
 import AgentAudience from './AgentAudience.jsx';
 import {desktopStatus,enableDesktopNotifications} from '../../../frontend/src/desktopNotifications.js';
 import ErrorNotice from './ErrorNotice.jsx';
@@ -50,6 +51,7 @@ function ReportBody({report}){
  </div>;
 }
 function ReportView({meta,selected,setSelected,refresh}){
+ const selectionRoot=useRef(null);
  const [result,setResult]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[starting,setStarting]=useState(false),[exporting,setExporting]=useState('');
  useEffect(()=>{if(!selected)return;let alive=true;setLoading(true);setError('');api('/report?date='+selected).then(next=>{if(alive){setResult(next);if(next.revision){markReportRead(selected,next.revision)}}}).catch(e=>{if(alive)setError(e.message)}).finally(()=>{if(alive)setLoading(false)});return()=>{alive=false}},[selected,meta.reports_revision]);
  async function generate(){if(starting)return;setStarting(true);setError('');try{await post('/generate',{force:true});await refresh()}catch(e){setError(e.message)}finally{setStarting(false)}}
@@ -61,7 +63,7 @@ function ReportView({meta,selected,setSelected,refresh}){
   {running&&<Notice><span className="report-spinner" aria-hidden="true"/> 자료를 수집하고 분석 중입니다. 이 화면을 닫아도 서버에서 작업을 계속합니다.</Notice>}
   {job.status==='failed'&&<Notice error errorKey={job.id||job.started_at||job.error}>{job.error}</Notice>}{error&&<Notice error>{error}</Notice>}
   {meta.dates[0]&&meta.dates[0]!==selected&&<div className="report-latest">최근 리포트 · {dayLabel(meta.dates[0])}<button onClick={()=>setSelected(meta.dates[0])}>최근 리포트 보기</button></div>}
-  {loading?<div className="report-empty" role="status">리포트를 불러오는 중입니다.</div>:report?<><div className="report-document-head"><div><span className="report-date-label">{dayLabel(report.date)} · 일일 리포트</span><h2>{report.title}</h2><p className="report-help">소식 {report.updates?.length||0} · 타사 대응 {report.responses?.length||0} · 시사점 {report.recommendations?.length||0}</p></div><div className="report-downloads" aria-label="리포트 다운로드">{[['docx','Word'],['pdf','PDF']].map(([format,label])=><button key={format} disabled={!!exporting} onClick={()=>download(format)}>{exporting===format?'변환 중…':label+' 다운로드'}</button>)}</div></div><ReportBody report={report}/></>:<div className="report-empty"><span aria-hidden="true">▤</span><h2>선택한 날짜의 리포트가 없습니다.</h2><p>보관된 날짜를 선택하거나 오늘의 리포트를 생성해 주세요.</p></div>}
+  {loading?<div className="report-empty" role="status">리포트를 불러오는 중입니다.</div>:report?<><div className="report-document-head"><div><span className="report-date-label">{dayLabel(report.date)} · 일일 리포트</span><h2>{report.title}</h2><p className="report-help">소식 {report.updates?.length||0} · 타사 대응 {report.responses?.length||0} · 시사점 {report.recommendations?.length||0}</p></div><div className="report-downloads" aria-label="리포트 다운로드">{[['docx','Word'],['pdf','PDF']].map(([format,label])=><button key={format} disabled={!!exporting} onClick={()=>download(format)}>{exporting===format?'변환 중…':label+' 다운로드'}</button>)}</div></div><div ref={selectionRoot}><ReportBody report={report}/></div><ReportChat key={report.date+':'+result.revision} report={report} revision={result.revision} rootRef={selectionRoot} api={api} post={post}/></>:<div className="report-empty"><span aria-hidden="true">▤</span><h2>선택한 날짜의 리포트가 없습니다.</h2><p>보관된 날짜를 선택하거나 오늘의 리포트를 생성해 주세요.</p></div>}
 
  </>;
 }

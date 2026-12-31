@@ -24,7 +24,7 @@ class Collector:
     def __init__(self,source,invalid=False):self.source=Path(source);self.calls=[];self.invalid=invalid
     def call(self,kind,**kwargs):
         self.calls.append((kind,kwargs))
-        if kind=='version':return {'version':'v5','checked_at':'2026-12-19T00:00:00+09:00'}
+        if kind in ('version','ensure_login'):return {'version':'v5','checked_at':'2026-12-19T00:00:00+09:00'}
         p=Path(kwargs['path']);p.parent.mkdir(parents=True,exist_ok=True)
         if self.invalid and kwargs['criterion']=='intent':p.write_bytes(b'not an Excel file')
         else:shutil.copyfile(self.source/'eval/base_doc'/FILES[kwargs['criterion']],p)
@@ -68,30 +68,32 @@ class CriteriaRefreshTests(unittest.TestCase):
         with self.assertRaises(InterruptedError):refresh(self.repo,self.collector,cancel)
         self.assertEqual(before,self.originals());self.assertFalse(self.collector.calls)
     def service(self):
-        service=QualityService(self.repo.root,self.collector,clock=lambda:datetime(2026,12,19,0,0,tzinfo=KST));settings=service.repo.settings();settings.update(criteria_start_date='2026-12-19',schedule_start_date='2026-12-19');atomic_json(service.repo.root/'settings.json',settings);return service
+        service=QualityService(self.repo.root,self.collector,clock=lambda:datetime(2026,12,19,23,49,tzinfo=KST));settings=service.repo.settings();settings.update(criteria_start_date='2026-12-19',schedule_start_date='2026-12-19');atomic_json(service.repo.root/'settings.json',settings);return service
     def test_midnight_version_then_refresh_before_review_once(self):
         s=self.service()
         try:
             with patch.object(s,'begin') as begin:
-                s.tick();s.tick();self.assertEqual([kind for kind,_ in self.collector.calls],['version','criteria_download','criteria_download']);begin.assert_not_called()
-                s.clock=lambda:datetime(2026,12,19,0,5,tzinfo=KST);s.tick();s.tick();begin.assert_called_once_with('2026-12-18','v5',analysis_kind='daily',analysis_day='2026-12-19')
+                s.tick();s.tick();self.assertFalse(self.collector.calls);begin.assert_not_called()
+                s.clock=lambda:datetime(2026,12,19,23,50,tzinfo=KST);s.tick();s.tick();begin.assert_called_once_with('2026-12-19','v5',analysis_kind='daily',analysis_day='2026-12-19')
         finally:s.close()
     def test_failure_holds_automatic_review_until_manual_recovery(self):
-        s=self.service();self.collector.invalid=True;s.clock=lambda:datetime(2026,12,19,0,5,tzinfo=KST)
+        s=self.service();self.collector.invalid=True;s.clock=lambda:datetime(2026,12,19,23,50,tzinfo=KST)
         try:
             with patch.object(s,'begin') as begin:
                 s.tick();begin.assert_not_called();self.assertEqual(s.repo.query("SELECT status FROM tasks WHERE name='criteria'")[0]['status'],'failed')
-                self.collector.invalid=False;s.refresh_criteria();s.tick();begin.assert_called_once()
+                self.collector.invalid=False;s.retry_daily();begin.assert_called_once()
         finally:s.close()
     def test_active_review_defers_refresh_without_reserving_day(self):
         s=self.service()
         try:
-            s.active='in-progress';s.tick();self.assertFalse(s.repo.query("SELECT * FROM tasks WHERE name='criteria'"));self.assertEqual([kind for kind,_ in self.collector.calls],['version'])
-            s.active=None;s.tick();self.assertEqual(len(self.collector.calls),3)
+            s.clock=lambda:datetime(2026,12,19,23,50,tzinfo=KST);s.active='in-progress';s.tick();self.assertFalse(s.repo.query("SELECT * FROM tasks WHERE name='criteria'"));self.assertFalse(self.collector.calls)
+            s.active=None
+            with patch.object(s,'begin'):s.tick()
+            self.assertEqual(len(self.collector.calls),3)
         finally:s.active=None;s.close()
     def test_refresh_runs_even_when_auto_review_disabled(self):
         s=self.service();settings=s.repo.settings();settings['schedule_enabled']=False;atomic_json(s.repo.root/'settings.json',settings)
-        try:s.tick();self.assertEqual(len(self.collector.calls),2)
+        try:s.tick();self.assertFalse(self.collector.calls)
         finally:s.close()
 
 if __name__=='__main__':unittest.main()

@@ -13,7 +13,8 @@ from .api_errors import diagnostics,is_rate_limit,hard_quota
 from .rate_control import shared_controller
 from .insight_schema import Analysis,enrich_analysis,INSTRUCTIONS as INSIGHT_INSTRUCTIONS
 
-ENGINE_VERSION='2026-12-21.insights1'
+from .plain_reasons import PLAIN_INSTRUCTIONS,concise_bad,failure_reason
+ENGINE_VERSION='2026-12-30.plain-evidence2'
 
 
 class Strict(BaseModel):model_config=ConfigDict(extra='forbid')
@@ -117,6 +118,7 @@ def validate_result(review,call,criteria,provided):
     elif 'routing' in kinds:score=min(score,55)
     elif {'intent','answer'}<=kinds:score=min(score,60)
     value.update(score=score,status='complete',**enrich_analysis(review,call))
+    value['reason_brief']=concise_bad(value,call)
     return value
 
 
@@ -136,12 +138,18 @@ class Reviewer:
     def wait_slot(self,cancel):self.rate.wait(cancel)
 
     def request(self,messages,cancel):
-        started=time.monotonic();waited=0.;transient_retried=False
+        control=getattr(self,'execution',None)
+        started=control.elapsed(0) if control else time.monotonic();waited=0.;transient_retried=False
         for attempt in range(9):
+            control=getattr(self,'execution',None)
+            if control:control.checkpoint()
             with self.rate.serial(cancel):
                 self.wait_slot(cancel)
                 self.log('api_request_ready')
-                try:return self.complete(messages)
+                try:
+                    if control:
+                        with control.work():return self.complete(messages)
+                    return self.complete(messages)
                 except Exception as error:
                     if not is_rate_limit(error):
                         if not transient_retried and (type(error).__name__ in ('APIConnectionError','APITimeoutError') or (isinstance(getattr(error,'status_code',None),int) and error.status_code>=500)):
@@ -153,7 +161,8 @@ class Reviewer:
                     if hard_quota(error):raise
                     delay=self.rate.limited(info.get('retry_after_seconds'))+random.uniform(.1,.5)
                     # Finite per-request budget. Provider waits are never shortened.
-                    if attempt==8 or max(time.monotonic()-started,waited)+delay>900:
+                    elapsed=(control.elapsed(0) if control else time.monotonic())-started
+                    if attempt==8 or max(elapsed,waited)+delay>900:
                         self.log('api_retry_exhausted',retry_attempt=attempt,retry_budget_seconds=900,**info)
                         raise
                     waited+=delay
@@ -201,7 +210,7 @@ class Reviewer:
         context=self.criteria.context(call)
         provided={r['id'] for r in context['definitions']+context['gscs_candidates']}
         extra='' if '[품질 개선 분석 출력 — analysis]' in self.prompt else INSIGHT_INSTRUCTIONS
-        messages=[{'role':'system','content':INSTRUCTIONS+'\n'+extra+'\n검수 기준 프롬프트:\n'+self.prompt+'\n출력 JSON Schema:\n'+json.dumps(Review.model_json_schema(),ensure_ascii=False)},
+        messages=[{'role':'system','content':INSTRUCTIONS+'\n'+PLAIN_INSTRUCTIONS+'\n'+extra+'\n검수 기준 프롬프트:\n'+self.prompt+'\n출력 JSON Schema:\n'+json.dumps(Review.model_json_schema(),ensure_ascii=False)},
                   {'role':'user','content':json.dumps({'criteria':context,'call':call},ensure_ascii=False)}]
         for attempt in range(2):
             if cancel.is_set():raise InterruptedError('검수를 취소했습니다.')
@@ -216,5 +225,5 @@ class Reviewer:
                     reasons=[{'field':'.'.join(map(str,e['loc'])),'type':e['type'],'message':e['msg']} for e in error.errors(include_input=False,include_context=False,include_url=False)[:8]]
                 else:reasons=[{'message':str(error)[:300]}]
                 self.log('call_validation_failed',sheet=call['sheet'],attempt=attempt+1,issues=reasons)
-                if attempt:raise ValueError('판정 검증 실패: '+json.dumps(reasons,ensure_ascii=False)) from None
+                if attempt:raise ValueError(failure_reason(json.dumps(reasons,ensure_ascii=False),call,parsed)) from None
                 messages.extend([{'role':'assistant','content':content},{'role':'user','content':'아래 오류를 수정하되 근거를 만들지 말고 전체 JSON을 반환하세요. '+json.dumps({'errors':reasons,'repair_context':self.repair_hints(parsed,provided)},ensure_ascii=False)}])

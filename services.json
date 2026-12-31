@@ -48,31 +48,15 @@
     "menus": [
       {
         "path": "folder",
-        "name": "폴더 문서 검사"
+        "name": "파일 검사"
       },
       {
         "path": "single",
-        "name": "한 건 검사"
-      },
-      {
-        "path": "batch",
-        "name": "템플릿 파일 검사"
+        "name": "직접 검사"
       },
       {
         "path": "master",
-        "name": "기준 마스터"
-      },
-      {
-        "path": "simulation",
-        "name": "시뮬레이션"
-      },
-      {
-        "path": "history",
-        "name": "실행 이력"
-      },
-      {
-        "path": "help",
-        "name": "프로그램 안내"
+        "name": "마스킹 기준 항목"
       }
     ]
   },
@@ -92,10 +76,21 @@
       {
         "path": "manual",
         "name": "수동 품질 분석"
-      },
+      }
+    ]
+  },
+  {
+    "id": "callbot-manager",
+    "name": "보이스봇 채널 관리",
+    "directory": "Service/CallbotManager",
+    "accent": "#197b83",
+    "theme": "theme-callbot",
+    "symbol": "▤",
+    "description": "두 서버의 보이스봇 채널 상담수를 SSH로 조회하고 일괄 변경합니다.",
+    "menus": [
       {
-        "path": "settings",
-        "name": "연결·예약·기준 설정"
+        "path": "channels",
+        "name": "채널 상담수 조정"
       }
     ]
   }

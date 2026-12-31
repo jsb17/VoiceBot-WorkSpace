@@ -22,7 +22,7 @@ def status(repo):
         return {site:{'enabled':bool(value.get(site,{}).get('enabled')),
                       'username':value.get(site,{}).get('username',''),
                       'tenant':value.get(site,{}).get('tenant','hitele' if site=='aicc' else ''),
-                      'password_saved':bool(value.get(site,{}).get('password'))} for site in SITES}
+                      'password_saved':bool(value.get(site,{}).get('password')),'actor_name':value.get(site,{}).get('actor_name','')} for site in SITES}
 
 
 def save(repo,body):
@@ -32,13 +32,15 @@ def save(repo,body):
     if not isinstance(enabled,bool):raise ValueError('자동 로그인 ON/OFF를 확인하세요.')
     if not isinstance(username,str) or len(username)>254 or any(c in username for c in '\r\n\x00'):raise ValueError('아이디를 확인하세요.')
     if not isinstance(password,str) or len(password)>512 or '\x00' in password:raise ValueError('비밀번호는 512자 이내로 입력하세요.')
-    if site=='aicc' and (not isinstance(tenant,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,100}',tenant)):raise ValueError('AICC 소속 코드를 확인하세요.')
+    if site=='aicc' and (not isinstance(tenant,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,100}',tenant)):raise ValueError('U+ 사이트 소속 코드를 확인하세요.')
     with _lock:
         value=_read(repo);old=value.get(site,{})
+        actor=body.get('actor_name',old.get('actor_name','')) if site=='admin' else ''
+        if not isinstance(actor,str) or len(actor)>80 or any(c in actor for c in '\r\n\x00'):raise ValueError('로그인 사용자 이름을 80자 이내로 입력하세요.')
         # A blank password retains the saved value only for the same account.
         password=password or (old.get('password','') if username.strip()==old.get('username','') else '')
         if enabled and (not username.strip() or not password):raise ValueError('자동 로그인을 켜려면 아이디·비밀번호를 입력하세요.')
-        value[site]={'enabled':enabled,'username':username.strip(),'password':password,'tenant':tenant if site=='aicc' else ''}
+        value[site]={'enabled':enabled,'username':username.strip(),'password':password,'tenant':tenant if site=='aicc' else '','actor_name':actor.strip()}
         try:protected_save(repo.root/'site-credentials.dpapi',value)
         except Exception:raise ValueError('로그인 정보를 서버 Windows 계정으로 보호 저장하지 못했습니다.') from None
         _attempts.pop((str(repo.root),site),None)

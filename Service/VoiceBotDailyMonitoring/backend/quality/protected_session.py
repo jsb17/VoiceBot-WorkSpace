@@ -9,7 +9,7 @@ import tempfile
 class Blob(ctypes.Structure):_fields_=[('size',wintypes.DWORD),('data',ctypes.POINTER(ctypes.c_ubyte))]
 
 def transform(raw,protect):
-    if os.name!='nt':raise ValueError('AICC 인증 상태 보관은 Windows 서버 계정에서 지원합니다.')
+    if os.name!='nt':raise ValueError('U+ 사이트 인증 상태 보관은 Windows 서버 계정에서 지원합니다.')
     crypt=ctypes.WinDLL('crypt32',use_last_error=True);kernel=ctypes.WinDLL('kernel32',use_last_error=True)
     kernel.LocalFree.argtypes=[ctypes.c_void_p];kernel.LocalFree.restype=ctypes.c_void_p
     buffer=(ctypes.c_ubyte*len(raw)).from_buffer_copy(raw);source=Blob(len(raw),buffer);target=Blob()
@@ -22,7 +22,7 @@ def transform(raw,protect):
 
 def save(path,state):
     raw=json.dumps(state,ensure_ascii=False).encode('utf-8')
-    if len(raw)>4*1024**2:raise ValueError('AICC 인증 상태가 너무 큽니다.')
+    if len(raw)>4*1024**2:raise ValueError('U+ 사이트 인증 상태가 너무 큽니다.')
     protected=transform(raw,True);path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);temp=None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent,suffix='.tmp',delete=False) as stream:
@@ -34,5 +34,5 @@ def save(path,state):
 def load(path):
     path=Path(path)
     if not path.exists():return None
-    if path.stat().st_size>5*1024**2:raise ValueError('AICC 인증 상태 파일 크기를 확인하세요.')
+    if path.stat().st_size>5*1024**2:raise ValueError('U+ 사이트 인증 상태 파일 크기를 확인하세요.')
     return json.loads(transform(path.read_bytes(),False))

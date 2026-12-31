@@ -18,9 +18,11 @@ from workbook_store import WorkbookRepository, SaveError
 from settings_data import FILENAME
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from workspace_feedback import FeedbackStore,FeedbackError
+from workspace_feedback_mail import FeedbackNotifier
 
 ROOT=Path(__file__).resolve().parent
 FEEDBACK_STORE=FeedbackStore(ROOT/'db/feedback.sqlite3')
+FEEDBACK_NOTIFIER=FeedbackNotifier(FEEDBACK_STORE)
 REPOSITORY=None
 REPORT_SERVICE=None
 REPORT_SERVICE_LOCK=threading.Lock()
@@ -75,6 +77,19 @@ def quality_service():
             from quality_api import QualityService
             QUALITY_SERVICE=QualityService()
         return QUALITY_SERVICE
+
+
+CALLBOT_SERVICE=None
+CALLBOT_SERVICE_LOCK=threading.Lock()
+def callbot_service():
+    global CALLBOT_SERVICE
+    with CALLBOT_SERVICE_LOCK:
+        if CALLBOT_SERVICE is None:
+            backend=ROOT/'Service'/'CallbotManager'/'backend'
+            if str(backend) not in sys.path:sys.path.insert(0,str(backend))
+            from callbot_api import CallbotService
+            CALLBOT_SERVICE=CallbotService()
+        return CALLBOT_SERVICE
 
 
 _LAN_CACHE=[]
@@ -151,10 +166,32 @@ class Handler(BaseHTTPRequestHandler):
         message=str(error)[:800] if known else '검사 서비스를 처리하지 못했습니다. 서버 패키지·파일 형식·권한을 확인하세요.'
         self.send(status,{'error':message},extra=extra)
 
-    def feedback_failure(self,error):
+    def feedback_admin(self):
+        # A query parameter can only lower the server PC's feedback privileges.
+        return self.local_client() and parse_qs(urlsplit(self.path).query).get('feedback_mode',[''])[0]!='user'
+
+    def feedback_owner(self):
+        try:
+            cookie=SimpleCookie(self.headers.get('Cookie',''));token=cookie['feedback_browser'].value if 'feedback_browser' in cookie else ''
+        except Exception:token=''
+        if len(token)==64 and all(c in '0123456789abcdef' for c in token):return token,{}
+        token=secrets.token_hex(32)
+        return token,{'Set-Cookie':f'feedback_browser={token}; Path=/api/feedback; HttpOnly; SameSite=Strict; Max-Age=31536000'}
+
+    def report_chat_owner(self):
+        try:
+            cookie=SimpleCookie(self.headers.get('Cookie',''));token=cookie['report_chat_browser'].value if 'report_chat_browser' in cookie else ''
+        except Exception:token=''
+        headers={}
+        if len(token)!=64 or any(c not in '0123456789abcdef' for c in token):
+            token=secrets.token_hex(32)
+            headers={'Set-Cookie':f'report_chat_browser={token}; Path=/customer-ai-report; HttpOnly; SameSite=Strict; Max-Age=31536000'}
+        return hashlib.sha256(token.encode()).hexdigest(),headers
+
+    def feedback_failure(self,error,extra=None):
         status=error.status if isinstance(error,FeedbackError) else 503
         message=str(error) if isinstance(error,FeedbackError) else '피드백을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.'
-        self.send(status,{'error':message})
+        self.send(status,{'error':message},extra=extra)
 
     def send_download(self,path,mime,filename,extra=None):
         with path.open('rb') as stream:
@@ -177,18 +214,28 @@ class Handler(BaseHTTPRequestHandler):
             script=(ROOT/'dev_reload.js').read_text(encoding='utf-8').replace('__BOOT_VERSION__',json.dumps(reload_status()['version']))
             self.send(200,script.encode('utf-8'),'text/javascript; charset=utf-8');return
         if path=='/api/feedback/session':
-            admin=self.local_client();self.send(200,{'ready':True,'can_view':admin,'can_submit':not admin});return
+            admin=self.feedback_admin();_,headers=self.feedback_owner();self.send(200,{'ready':True,'can_view':admin,'can_submit':not admin,**FEEDBACK_STORE.summary(admin)},extra=headers);return
         if path=='/api/feedback':
             try:
                 query=parse_qs(urlsplit(self.path).query)
-                self.send(200,FEEDBACK_STORE.list(self.local_client(),query.get('offset',[0])[0],query.get('limit',[25])[0],query.get('service_id',[''])[0]))
+                owner,headers=self.feedback_owner();admin=self.feedback_admin()
+                value=FEEDBACK_STORE.list(True,query.get('offset',[0])[0],query.get('limit',[25])[0],query.get('service_id',[''])[0],query.get('status',[''])[0]) if admin else FEEDBACK_STORE.own(owner,query.get('offset',[0])[0])
+                self.send(200,value,extra=headers)
             except Exception as error:self.feedback_failure(error)
+            return
+        if path.startswith('/callbot-manager/api/'):
+            if path=='/callbot-manager/api/status':
+                try:self.send(200,callbot_service().status(self.local_client()))
+                except Exception:self.send(503,{'error':'채널 관리 서비스를 불러오지 못했습니다.'})
+            else:self.send(404,{'error':'Not found'})
             return
         if path.startswith('/quality-monitor/api/'):
             try:
                 service=quality_service();action=path.removeprefix('/quality-monitor/api/');query=parse_qs(urlsplit(self.path).query)
                 if action=='credentials' and not self.credentials_local():raise PermissionError('로그인 정보는 서버 PC의 http://localhost:8080 화면에서만 확인·저장할 수 있습니다.')
-                if action=='download':self.send_download(*service.download(query))
+                if action=='download':
+                    if query.get('preview',[''])[0]=='1' and not self.local_client():raise PermissionError('임시 테스트 결과는 관리자만 확인할 수 있습니다.')
+                    self.send_download(*service.download(query))
                 else:self.send(200,service.get(action,query,self.local_client()))
             except Exception as error:self.privacy_failure(error)
             return
@@ -207,7 +254,10 @@ class Handler(BaseHTTPRequestHandler):
                 service=report_service()
                 action=path.removeprefix('/customer-ai-report/api/')
                 query=parse_qs(urlsplit(self.path).query)
-                if action=='export':
+                if action.startswith('chat/'):
+                    owner,headers=self.report_chat_owner()
+                    self.send(200,service.chat().get(action.removeprefix('chat/'),query,owner),extra=headers)
+                elif action=='export':
                     content,mime,headers=service.export(query)
                     self.send(200,content,mime,extra=headers)
                 else:self.send(200,service.get(action,query,self.local_client()))
@@ -227,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
             content_type=mimetypes.guess_type(asset.name)[0] or 'application/octet-stream'
             if asset.suffix=='.js':content_type='text/javascript'
             self.send(200,asset.read_bytes(),content_type);return
-        elif path in ('/gscs-timeout','/gscs-timeout/','/quality-monitor','/quality-monitor/','/quality-monitor/dashboard','/quality-monitor/runs','/quality-monitor/manual','/quality-monitor/settings','/stt-privacy','/stt-privacy/','/stt-privacy/single','/stt-privacy/batch','/stt-privacy/folder','/stt-privacy/master','/stt-privacy/simulation','/stt-privacy/history','/stt-privacy/help','/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions','/customer-ai-report','/customer-ai-report/','/customer-ai-report/report','/customer-ai-report/connection','/customer-ai-report/prompt','/customer-ai-report/guide'):
+        elif path in ('/callbot-manager','/callbot-manager/','/callbot-manager/channels','/gscs-timeout','/gscs-timeout/','/quality-monitor','/quality-monitor/','/quality-monitor/dashboard','/quality-monitor/runs','/quality-monitor/manual','/quality-monitor/settings','/stt-privacy','/stt-privacy/','/stt-privacy/single','/stt-privacy/batch','/stt-privacy/folder','/stt-privacy/master','/stt-privacy/simulation','/stt-privacy/history','/stt-privacy/help','/','/setting-value','/setting-value/','/setting-value/current','/setting-value/history','/setting-value/definitions','/customer-ai-report','/customer-ai-report/','/customer-ai-report/report','/customer-ai-report/connection','/customer-ai-report/prompt','/customer-ai-report/guide'):
             body=(ROOT/'dist/index.html').read_bytes()
             if RELOAD_ENABLED:
                 body=body.replace(b'</body>',b'<script defer src="/__workspace/reload.js"></script></body>',1)
@@ -268,23 +318,43 @@ class Handler(BaseHTTPRequestHandler):
         daily=route.startswith('/customer-ai-report/api/')
         privacy=route.startswith('/stt-privacy/api/')
         quality=route.startswith('/quality-monitor/api/')
-        feedback=route=='/api/feedback'
-        if route!='/setting-value/api/settings' and not daily and not privacy and not quality and not feedback:
+        callbot=route.startswith('/callbot-manager/api/')
+        feedback=route in ('/api/feedback','/api/feedback/read','/api/feedback/notifications','/api/feedback/delete','/api/feedback/complete')
+        if route!='/setting-value/api/settings' and not daily and not privacy and not quality and not feedback and not callbot:
             self.send(404,{'error':'Not found'});return
         if not self.host_allowed() or self.headers.get('Origin')!='http://'+self.headers.get('Host',''):
             self.send(403,{'error':'저장 요청의 출처를 확인할 수 없습니다.'});return
         _,session=self.session()
         if not session or not secrets.compare_digest(self.headers.get('X-CSRF-Token',''),session['csrf']):
             self.send(403,{'error':'편집 연결이 만료됐습니다. 페이지를 새로고침해 주세요.'});return
+        if callbot:
+            if not self.local_client():self.send(403,{'error':'서버 PC 관리자만 SSH 연결 및 채널수 변경을 사용할 수 있습니다.'});return
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=16384 or self.headers.get_content_type()!='application/json':raise ValueError('요청 형식·크기를 확인하세요.')
+                body=json.loads(self.rfile.read(length))
+                value=callbot_service().post(route.removeprefix('/callbot-manager/api/'),body,True,hashlib.sha256(session['csrf'].encode()).hexdigest())
+                self.send(200,value)
+            except Exception as error:
+                from callbot_api import friendly
+                self.send(403 if isinstance(error,PermissionError) else 400,{'error':friendly(error)})
+            return
         if feedback:
+            owner,headers=self.feedback_owner();admin=self.feedback_admin()
             try:
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<=32768 or self.headers.get_content_type()!='application/json':raise FeedbackError('의견 요청의 형식·크기를 확인해 주세요.')
                 try:body=json.loads(self.rfile.read(length))
                 except (ValueError,UnicodeDecodeError):raise FeedbackError('의견 요청의 JSON 형식을 확인해 주세요.') from None
-                services=json.loads((ROOT/'services.json').read_text(encoding='utf-8'))
-                self.send(201,FEEDBACK_STORE.submit(body,self.local_client(),services))
-            except Exception as error:self.feedback_failure(error)
+                if not isinstance(body,dict):raise FeedbackError('요청 형식을 확인하세요.')
+                if route=='/api/feedback/read':self.send(200,FEEDBACK_STORE.mark_read(body,admin),extra=headers)
+                elif route=='/api/feedback/notifications':self.send(200,FEEDBACK_STORE.save_notifications(body,admin),extra=headers)
+                elif route=='/api/feedback/delete':self.send(200,FEEDBACK_STORE.delete_own(body,owner,admin),extra=headers)
+                elif route=='/api/feedback/complete':self.send(200,FEEDBACK_STORE.complete(body,admin),extra=headers)
+                else:
+                    services=json.loads((ROOT/'services.json').read_text(encoding='utf-8'))
+                    self.send(201,FEEDBACK_STORE.submit(body,admin,services,owner=owner),extra=headers)
+            except Exception as error:self.feedback_failure(error,headers)
             return
         if quality:
             try:
@@ -326,6 +396,12 @@ class Handler(BaseHTTPRequestHandler):
             if daily:
                 action=route.removeprefix('/customer-ai-report/api/')
                 service=report_service()
+                if action=='chat/ask':
+                    try:
+                        owner,headers=self.report_chat_owner()
+                        self.send(202,service.chat().ask(payload,owner),extra=headers)
+                    except Exception as error:self.report_failure(error)
+                    return
                 # Ordinary mail viewing/subscription must work through the shared LAN URL.
                 # Only credential entry/change/check retains the loopback Host restriction.
                 if not self.credentials_local():
@@ -348,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
             else:self.send(503,{'error':'엑셀 저장을 완료하지 못했습니다. 파일 경로, 잠금 상태와 쓰기 권한을 확인해 주세요.'})
 
     def log_message(self,format,*args):
-        if not urlsplit(self.path).path.startswith(('/stt-privacy/api/','/quality-monitor/api/')) and urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session','/__workspace/status','/api/check','/api/session','/customer-ai-report/api/status','/customer-ai-report/api/report','/customer-ai-report/api/notifications'):
+        if not urlsplit(self.path).path.startswith(('/stt-privacy/api/','/quality-monitor/api/','/callbot-manager/api/')) and urlsplit(self.path).path not in ('/setting-value/api/settings','/setting-value/api/session','/__workspace/status','/api/check','/api/session','/customer-ai-report/api/status','/customer-ai-report/api/report','/customer-ai-report/api/notifications'):
             print(f'{self.client_address[0]} {self.command} {urlsplit(self.path).path}',flush=True)
 
 
@@ -375,6 +451,8 @@ def main():
         server=ThreadingHTTPServer(('0.0.0.0',args.port),Handler)
     except OSError as exc:
         parser.exit(1,f'Cannot start server: {exc}\n')
+    try:FEEDBACK_NOTIFIER.start()
+    except Exception as error:print('Feedback mail unavailable: '+type(error).__name__,flush=True)
     try:report_service().start_scheduler()
     except Exception as error:print('Daily report scheduler unavailable: '+type(error).__name__,flush=True)
     try:quality_service().start_scheduler()
@@ -391,6 +469,7 @@ def main():
         pass
     finally:
         server.server_close()
+        FEEDBACK_NOTIFIER.close()
         if REPORT_SERVICE is not None:REPORT_SERVICE.close()
         if QUALITY_SERVICE is not None:QUALITY_SERVICE.close()
 

@@ -21,6 +21,12 @@ class DownloadTests(unittest.TestCase):
         dialog.get_by_label.side_effect=lambda pattern:empty if '비밀번호' in pattern.pattern else reason
         confirm=MagicMock();confirm.count.return_value=1;confirm.is_enabled.return_value=True;dialog.get_by_role.return_value=confirm;confirm.click.side_effect=lambda **kw:self.callbacks['download'](self.download)
         result=receive_download(self.context,self.page,self.button);self.assertIs(result,self.download);self.assertGreaterEqual(len(reason.fill.call_args.args[0].replace(' ','')),10);confirm.click.assert_called_once()
+    def test_disappearing_reason_dialog_does_not_discard_file(self):
+        dialog=MagicMock();dialog.is_visible.return_value=True;dialog.inner_text.side_effect=TimeoutError('modal unmounted')
+        self.page.get_by_role.return_value.all.return_value=[dialog]
+        self.page.wait_for_timeout.side_effect=lambda *_:self.callbacks['download'](self.download)
+        self.assertIs(receive_download(self.context,self.page,self.button),self.download)
+
     def test_binding_terms_are_not_accepted_automatically(self):
         dialog=MagicMock();dialog.is_visible.return_value=True;dialog.inner_text.return_value='다운로드 이용약관';self.page.get_by_role.return_value.all.return_value=[dialog]
         with self.assertRaisesRegex(ValueError,'약관'):receive_download(self.context,self.page,self.button)

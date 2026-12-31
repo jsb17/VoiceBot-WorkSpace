@@ -13,10 +13,10 @@ def site_cookie(cookie):
 
 def capture(repo,context,page):
     if urlsplit(page.url).scheme!='https' or urlsplit(page.url).hostname!=HOST:
-        raise ValueError('관리자 사이트 인증 상태의 출처를 확인할 수 없습니다.')
+        raise ValueError('보이스봇 사이트 인증 상태의 출처를 확인할 수 없습니다.')
     state=context.storage_state(indexed_db=True)
     session=page.evaluate('() => Object.fromEntries(Object.entries(sessionStorage))')
-    if not isinstance(state,dict) or not isinstance(session,dict):raise ValueError('관리자 사이트 인증 상태를 읽지 못했습니다.')
+    if not isinstance(state,dict) or not isinstance(session,dict):raise ValueError('보이스봇 사이트 인증 상태를 읽지 못했습니다.')
     cookies=[c for c in state.get('cookies',[]) if site_cookie(c)]
     origins=[o for o in state.get('origins',[]) if o.get('origin')==ORIGIN]
     protected_save(repo.root/'admin-auth.dpapi',{'origin':ORIGIN,'cookies':cookies,'origins':origins,'session':session})
@@ -25,9 +25,9 @@ def capture(repo,context,page):
 
 def restore(repo,context):
     try:state=protected_load(repo.root/'admin-auth.dpapi')
-    except Exception:raise ValueError('관리자 사이트의 보호 저장된 인증을 복원하지 못했습니다. 서버 PC에서 다시 로그인해 주세요.') from None
+    except Exception:raise ValueError('보이스봇 사이트의 보호 저장된 인증을 복원하지 못했습니다. 서버 PC에서 다시 로그인해 주세요.') from None
     if not state:return
-    if state.get('origin')!=ORIGIN:raise ValueError('관리자 사이트 인증 상태의 출처가 다릅니다.')
+    if state.get('origin')!=ORIGIN:raise ValueError('보이스봇 사이트 인증 상태의 출처가 다릅니다.')
     cookies=[c for c in state.get('cookies',[]) if site_cookie(c)]
     origins=[o for o in state.get('origins',[]) if o.get('origin')==ORIGIN]
     if cookies or origins:context.set_storage_state({'cookies':cookies,'origins':origins})

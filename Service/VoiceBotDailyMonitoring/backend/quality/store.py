@@ -52,7 +52,7 @@ class Repository:
                 CREATE TABLE IF NOT EXISTS cache(cache_key TEXT PRIMARY KEY,payload TEXT);
             ''')
             columns={r['name'] for r in db.execute('PRAGMA table_info(runs)')}
-            for column in ('aicc_path','joined_path','join_stats'):
+            for column in ('aicc_path','joined_path','join_stats','cutoff_at'):
                 if column not in columns:db.execute('ALTER TABLE runs ADD COLUMN '+column+' TEXT')
             for column in ('review_limit','source_total'):
                 if column not in columns:db.execute('ALTER TABLE runs ADD COLUMN '+column+' INTEGER DEFAULT 0')
@@ -62,7 +62,7 @@ class Repository:
             if 'analysis_day' not in columns:db.execute("ALTER TABLE runs ADD COLUMN analysis_day TEXT DEFAULT ''")
         path=self.root/'settings.json'
         if not path.exists():atomic_json(path,{'schedule_enabled':True,'schedule_start_date':(now().date()+timedelta(days=1)).isoformat(),
-             'workers':2,'headless':True,'browser_channel':'msedge','llm_connection':'shared-report-azure','consent_shared_azure':True})
+             'workers':2,'headless':True,'browser_channel':'chrome','llm_connection':'shared-report-azure','consent_shared_azure':True})
         with self.connect() as db:
             db.execute("UPDATE runs SET status='interrupted',error='서버 재시작으로 중단되었습니다. 저장된 원본으로 검수를 다시 실행하세요.' WHERE status IN ('queued','collecting','joining','reviewing','writing')")
             db.execute("UPDATE tasks SET status='failed',error='서버 재시작으로 중단되었습니다.' WHERE status='running'")
@@ -83,7 +83,7 @@ class Repository:
         with self.connect() as db:db.execute(sql,params)
 
     def update(self,ident,**fields):
-        allowed={'status','input_path','output_path','input_hash','criteria_hash','prompt_hash','progress','total','error','stats','version','aicc_path','joined_path','join_stats','review_limit','source_total','analysis_kind','analysis_day','end_day','ag_only'}
+        allowed={'status','input_path','output_path','input_hash','criteria_hash','prompt_hash','progress','total','error','stats','version','aicc_path','joined_path','join_stats','review_limit','source_total','analysis_kind','analysis_day','end_day','ag_only','cutoff_at'}
         if not fields.keys()<=allowed:raise ValueError('Invalid run update')
         fields['updated_at']=now().isoformat()
         self.execute('UPDATE runs SET '+','.join(k+'=?' for k in fields)+' WHERE id=?',(*fields.values(),ident))

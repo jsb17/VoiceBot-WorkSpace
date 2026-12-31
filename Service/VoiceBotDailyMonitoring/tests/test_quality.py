@@ -89,14 +89,16 @@ class QualityTests(unittest.TestCase):
         reviewer=Reviewer({'provider':'azure'},'fake',self.criteria,'test',lambda *a,**k:None);valid=self.validated();valid={k:v for k,v in valid.items() if k in Review.model_fields}
         with patch.object(reviewer,'complete',side_effect=['{}',json.dumps(valid)]) as complete:self.assertEqual(reviewer.review(self.parsed['calls'][0],threading.Event())['label'],'BAD');self.assertEqual(complete.call_count,2)
     def service(self):return QualityService(self.root/'db',FakeCollector(self.source),clock=lambda:datetime(2026,12,18,0,0,tzinfo=KST))
-    def test_schedule_midnight_and_once_only(self):
+    def test_schedule_2350_today_and_once_only(self):
         service=self.service();settings=service.repo.settings();settings['schedule_start_date']='2026-12-18';atomic_json(service.repo.root/'settings.json',settings)
-        with patch.object(service,'begin') as begin:
-            service.tick();service.tick();begin.assert_not_called();self.assertEqual(len(service.collector.calls),1)
-            service.collector.version='v6';service.refresh_version();self.assertEqual(service.repo.query('SELECT version FROM versions')[0]['version'],'v5')
-            service.clock=lambda:datetime(2026,12,18,0,4,tzinfo=KST);service.tick();begin.assert_not_called()
-            service.clock=lambda:datetime(2026,12,18,0,5,tzinfo=KST);service.tick();service.tick();begin.assert_called_once_with('2026-12-17','v5',analysis_kind='daily',analysis_day='2026-12-18')
-        service.close()
+        try:
+            with patch.object(service,'begin',return_value={'id':'fixture'}),patch.object(service,'refresh_criteria') as criteria,patch.object(service,'retry_daily',wraps=service.retry_daily) as retry:
+                service.tick();self.assertFalse(service.collector.calls)
+                service.clock=lambda:datetime(2026,12,18,23,49,tzinfo=KST);service.tick();retry.assert_not_called()
+                service.clock=lambda:datetime(2026,12,18,23,50,tzinfo=KST);service.tick();service.tick();retry.assert_called_once();criteria.assert_called_once()
+            service.collector.version='v6';service.refresh_version();self.assertEqual(service.repo.query('SELECT version FROM versions')[0]['version'],'v6')
+        finally:service.close()
+
     def test_schedule_disabled_and_next_day_guard(self):
         service=self.service();service.tick();self.assertFalse(service.collector.calls);settings=service.repo.settings();settings.update(schedule_enabled=False,schedule_start_date='2026-12-01');atomic_json(service.repo.root/'settings.json',settings);service.tick();self.assertFalse(service.collector.calls);service.close()
     def test_full_pipeline_and_exact_cache_reuse(self):

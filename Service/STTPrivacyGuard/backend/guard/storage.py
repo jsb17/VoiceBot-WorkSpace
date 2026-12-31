@@ -200,10 +200,9 @@ class Store:
             candidate["review"] = True
             candidate["id"] = old["id"] if old else "custom-" + uuid.uuid4().hex[:12]
             issues = duplicate_checks(candidate, self.rules, candidate["id"])
-            if any(i["level"] == "차단" for i in issues):
-                raise ValueError("동일 이름·검사식이 이미 있거나 검사 실패가 있습니다. 중복 기준을 저장할 수 없습니다.")
-            if issues and not acknowledge_overlap:
-                raise ValueError("겹치는 기준이 있습니다. 중복 점검 내용을 확인한 후 겹침 확인을 선택하세요.")
+            if issues:
+                details="; ".join(f"{issue['name']} ({issue['reason']})" for issue in issues[:5])
+                raise ValueError("중복되거나 겹치는 기준이 있어 저장하지 않았습니다: " + details)
             if not old and len(self.rules) >= MAX_RULES:
                 raise ValueError("검사 기준은 최대 300개입니다.")
             new_rules = [candidate if r["id"] == candidate["id"] else r for r in self.rules]
@@ -243,6 +242,30 @@ class Store:
                 raise
             self._protected_revision(rule_id, reason)
             self.audit("검사 기준 ON/OFF", rule_id=rule_id, enabled=target["enabled"])
+
+    def delete_rule(self, token, rule_id, reason):
+        with self.lock:
+            self.require_admin(token)
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("삭제 사유를 입력하세요.")
+            target = next((r for r in self.rules if r['id'] == rule_id), None)
+            if target is None:
+                raise ValueError("이미 삭제되었거나 존재하지 않는 기준입니다.")
+            if target.get('builtin'):
+                raise ValueError("기본 기준은 삭제할 수 없습니다. OFF로 변경하세요.")
+            if target['enabled'] and sum(r['enabled'] for r in self.rules) <= 1:
+                raise ValueError("최소 한 개의 검사 기준이 필요합니다.")
+            # Keep a protected pre-deletion revision, including the user's reason.
+            # If backup or publication fails, keep the current in-memory rules.
+            self._protected_revision(rule_id, reason)
+            previous = self.rules
+            self.rules = [r for r in previous if r['id'] != rule_id]
+            try:
+                self._save_rules()
+            except Exception:
+                self.rules = previous
+                raise
+            self.audit("관리자 기준 삭제", rule_id=rule_id, status="삭제 완료")
 
     def save_updates(self, token, auto, source, times):
         from .updates import validate_source

@@ -107,8 +107,9 @@ def grams(value):
 
 class Criteria:
     def __init__(self,root):
-        self.root=Path(root);paths=sorted((self.root/'eval/base_doc').rglob('*'))
-        paths=[p for p in paths if p.is_file() and p.suffix.lower() in ('.xlsx','.json') and not p.name.startswith('~$')]
+        self.root=Path(root)
+        from .criteria_files import active_paths
+        paths=active_paths(self.root)
         self.files=[{'name':p.relative_to(self.root).as_posix(),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'bytes':p.stat().st_size} for p in paths]
         self.digest=hashlib.sha256(json.dumps({'reader_version':'intent-without-code-1','files':self.files},sort_keys=True).encode()).hexdigest()
         self.snapshot=self.root/'snapshots'/self.digest[:20];self.snapshot.mkdir(parents=True,exist_ok=True)
@@ -168,5 +169,5 @@ class Criteria:
             if norm(f.get('product_name','')) and norm(f['product_name']) in plain:score+=25
             if score:ranked.append((score,record))
         selected=[r for _,r in sorted(ranked,key=lambda item:item[0],reverse=True)[:40]]
-        return {'definitions':self.core,'format_notice':'관리자 사이트 유즈케이스 엑셀의 설명에는 고객 상황·봇 처리·예시 대화가 함께 들어 있습니다. 설명 전체를 읽고 적용 조건과 비교하세요. 조건 열에 수락/거절 등 배타적인 분기 상태가 함께 나열되어 있으면 모두 동시에 충족해야 하는 AND 조건으로 해석하지 말고 설명의 해당 분기를 적용하세요. 연결 방식·큐·DNIS만으로 설명에 명시된 다른 분기를 덮어쓰지 마세요. 세부 의도는 원본 코드 열을 제외했고 이름/설명은 세부의도/정의에도 같은 값으로 제공합니다.','gscs_candidates':selected,'gscs_scope':{'total_three':len(self.gscs),'provided':len(selected),'complete':False,
+        return {'definitions':self.core,'format_notice':'보이스봇 사이트 유즈케이스 엑셀의 설명에는 고객 상황·봇 처리·예시 대화가 함께 들어 있습니다. 설명 전체를 읽고 적용 조건과 비교하세요. 조건 열에 수락/거절 등 배타적인 분기 상태가 함께 나열되어 있으면 모두 동시에 충족해야 하는 AND 조건으로 해석하지 말고 설명의 해당 분기를 적용하세요. 연결 방식·큐·DNIS만으로 설명에 명시된 다른 분기를 덮어쓰지 마세요. 세부 의도는 원본 코드 열을 제외했고 이름/설명은 세부의도/정의에도 같은 값으로 제공합니다.','gscs_candidates':selected,'gscs_scope':{'total_three':len(self.gscs),'provided':len(selected),'complete':False,
           'notice':'GSCS는 제품·증상 검색 후보입니다. 원문 제품/증상과 실제 일치하는지 확인하고 후보에 정답이 없으면 속성을 단정하지 마세요.'}}

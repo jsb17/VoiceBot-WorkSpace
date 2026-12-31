@@ -53,6 +53,7 @@ class ReportService:
         self.schedule_attempt = None
         self.schedule_day = None
         self.schedule_error = ''
+        self.chat_service = None
         from customer_ai.mailer import Mailer
         self.mailer = Mailer()
         self.job = report_db.read_state('job', {'status':'idle'})
@@ -66,6 +67,14 @@ class ReportService:
 
     def close(self):
         self.stop.set()
+        if self.chat_service:self.chat_service.close()
+
+    def chat(self):
+        with self.lock:
+            if self.chat_service is None:
+                from customer_ai.chat_service import ChatService
+                self.chat_service=ChatService()
+            return self.chat_service
 
     def dates(self):
         return [day for day, _ in report_db.index()]
@@ -92,6 +101,7 @@ class ReportService:
         return {'today':now().date().isoformat(),'server_time':now().isoformat(),'dates':dates,
                 'reports_revision':version,'settings':self.settings(),'key_saved':self.key_state()['saved'],
                 'key_storage_error':self.key_state()['error'],'can_configure':local,'job':job,
+                'chat_active':__import__('customer_ai.chat_db',fromlist=['active_count']).active_count() if self.chat_service else 0,
                 'mail_provider':'naver','test_mail_summary_ready':True,'mail_content_version':2,'mail':self.mailer.summary(),'schedule_error':self.schedule_error,'today_revision':self.read(now().date().isoformat())[1]}
 
     def notifications(self):

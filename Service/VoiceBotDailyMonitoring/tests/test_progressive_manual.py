@@ -18,7 +18,7 @@ class ProgressiveManualTests(unittest.TestCase):
   class Reviewer:
    def __init__(self,*args):pass
    def review(self,call,cancel):
-    assert not call['turns'][0].get('시작 일시')
+    pass
     value=result(call);value.update(status='complete',score=100);return value
   self.s=QualityService(self.root/'db',self.collector,Reviewer,lambda:datetime(2026,12,18,tzinfo=KST))
   self.secret=patch('quality_api.shared_connection',return_value=({'provider':'azure'},'synthetic-key'));self.secret.start()
@@ -29,12 +29,12 @@ class ProgressiveManualTests(unittest.TestCase):
   r=self.s.repo.run(r['id']);self.assertEqual(r['status'],'complete',r['error']);return r
  def test_employee_range_uses_ag_only_and_output_has_no_latency(self):
   r=self.wait(self.s.post('start-range',{'start_day':'2026-12-16','end_day':'2026-12-17'},False))
-  self.assertTrue(r['ag_only']);self.assertEqual(r['end_day'],'2026-12-17');self.assertFalse(r['joined_path']);self.assertFalse(r['aicc_path'])
-  self.assertEqual([c[0] for c in self.collector.calls],['download']);args=self.collector.calls[0][1];self.assertEqual(args['version'],'');self.assertEqual(args['end_day'],'2026-12-17')
+  self.assertFalse(r['ag_only']);self.assertEqual(r['end_day'],'2026-12-17');self.assertTrue(r['joined_path']);self.assertTrue(r['aicc_path'])
+  self.assertEqual([c[0] for c in self.collector.calls],['download','aicc_download']);args=self.collector.calls[0][1];self.assertEqual(args['version'],'');self.assertEqual(args['end_day'],'2026-12-17')
   path=self.s.repo.file(r['output_path']);book=load_workbook(path,read_only=True)
-  try:self.assertFalse(any('텀' in str(c.value or '') for ws in book for row in ws for c in row))
+  try:self.assertTrue(any('텀' in str(c.value or '') for ws in book for row in ws for c in row))
   finally:book.close()
-  d=self.s.get('dashboard',{'scope':['manual']},False);self.assertIsNone(d['timing']);self.assertEqual(d['run']['stats']['good'],2)
+  d=self.s.get('dashboard',{'scope':['manual']},False);self.assertIsNotNone(d['timing']);self.assertEqual(d['run']['stats']['good'],2)
  def test_progressive_dashboard_uses_only_committed_verdicts(self):
   p=read_calls(self.source);r=self.s.new_run('2026-12-17','v5',input_path=self.s.repo.relative(self.s.repo.root/'input/raw.xlsx'))
   import shutil

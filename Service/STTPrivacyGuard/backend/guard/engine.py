@@ -61,18 +61,36 @@ def validate_rule(rule):
 def fingerprint(rules):
     return hashlib.sha256(json.dumps({'engine':ENGINE_REVISION,'rules':rules}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
 
+def criterion_name_key(value):
+    return ''.join(c for c in canonical(value)
+                   if not c.isspace() and unicodedata.category(c) != 'Cf')
+
+def criterion_name_terms(value):
+    # A combined label explicitly lists separate criteria, e.g. 비밀번호·인증번호.
+    # Match whole terms, not arbitrary substrings such as 비밀번호 안내 문구.
+    normalized_name = unicodedata.normalize('NFKC', value)
+    parts = [normalized_name] + regex.split(r'[·ㆍ/|,，、;()\[\]{}]+', normalized_name)
+    return {key for part in parts if (key := criterion_name_key(part))}
+
 def duplicate_checks(candidate, existing, exclude_id=None):
     validate_rule(candidate)
     findings = []
     for old in existing:
         if old["id"] == exclude_id:
             continue
-        same_name = "".join(canonical(old["name"]).split()) == "".join(canonical(candidate["name"]).split())
+        old_terms = criterion_name_terms(old['name'])
+        new_terms = criterion_name_terms(candidate['name'])
+        same_name = bool(old_terms & new_terms)
+        keyword_name_overlap = (
+            candidate['kind'] == 'literal' and criterion_name_key(candidate['pattern']) in old_terms
+        ) or (
+            old['kind'] == 'literal' and criterion_name_key(old['pattern']) in new_terms
+        )
         same_pattern = old["kind"] == candidate["kind"] and (
             canonical(old["pattern"]) == canonical(candidate["pattern"]) if old["kind"] == "literal" else old["pattern"].strip() == candidate["pattern"].strip())
-        if same_name or same_pattern:
+        if same_name or same_pattern or keyword_name_overlap:
             findings.append({"level": "차단", "id": old["id"], "name": old["name"],
-                             "reason": "같은 기준명" if same_name else "동일 검사식", "conflict": old["replacement"] != candidate["replacement"]})
+                             "reason": "같은 기준명 또는 포함된 기준 항목명" if same_name else "동일 검사식" if same_pattern else "기존 기준 항목과 같은 키워드", "conflict": old["replacement"] != candidate["replacement"]})
             continue
         samples = [s for s in (candidate.get("example", ""), old.get("example", "")) if s]
         try:

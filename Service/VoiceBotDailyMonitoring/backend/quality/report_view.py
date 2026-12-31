@@ -16,11 +16,13 @@ def overview(path,parsed,offset=0,label='',labels=None):
         return {'columns':columns,'rows':result,'total':len(calls),'offset':offset}
     finally:book.close()
 
-def detail(path,call,offset=0):
+def detail(path,call,offset=0,limit=150):
     from openpyxl.cell.rich_text import CellRichText,TextBlock
     book=load_workbook(path,read_only=True,data_only=False,rich_text=True)
     try:
-        ws=book[call['sheet']];last=min(ws.max_row,offset+150)
+        ws=book[call['sheet']]
+        if limit is None and ws.max_row>10000:raise ValueError('대화 시트가 10,000행을 넘어 한 화면에 표시할 수 없습니다.')
+        last=ws.max_row if limit is None else min(ws.max_row,offset+limit)
         if ws.max_column>180:raise ValueError('대화 시트 열이 너무 많아 표시할 수 없습니다.')
         rows=list(ws.iter_rows(min_row=offset+1,max_row=last));rich={}
         # The read-only Excel parser flattens inline rich text; read only this sheet's OOXML runs.

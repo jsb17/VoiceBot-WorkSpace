@@ -35,7 +35,7 @@ def summarize(calls):
     return {'pairs':len(rows),'measured':len(valid),'missing':sum(i['status']=='missing_time' for i in rows),'overlap':sum(i['status']=='overlap' for i in rows),'invalid':sum(i['status']=='invalid_time' for i in rows),
             'average_seconds':sum(i['seconds'] for i in valid)/len(valid) if valid else None,
             'minimum':min(valid,key=lambda i:i['seconds']) if valid else None,'maximum':max(valid,key=lambda i:i['seconds']) if valid else None,
-            'basis':'직전 고객 발화 종료 → 다음 봇 발화 시작. AICC에 기록된 시각 차이이며 실제 모델 생성 시간만을 분리한 값은 아닙니다.'}
+            'basis':'직전 고객 발화 종료부터 다음 봇 발화 시작까지의 텀을 의미합니다.'}
 
 def write_columns(sheet,call):
     from .workbook import Sheet

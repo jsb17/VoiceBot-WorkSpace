@@ -31,6 +31,17 @@ def connect():
                 revision TEXT NOT NULL, archived_at TEXT NOT NULL, origin TEXT UNIQUE);
             CREATE TABLE IF NOT EXISTS state(name TEXT PRIMARY KEY, payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS metadata(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS report_chat_threads(
+                id TEXT PRIMARY KEY, day TEXT NOT NULL, revision TEXT NOT NULL, owner TEXT NOT NULL,
+                display_name TEXT NOT NULL, report_payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS report_chat_turns(
+                id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, owner TEXT NOT NULL, request_id TEXT NOT NULL,
+                display_name TEXT NOT NULL, selected_text TEXT NOT NULL, question TEXT NOT NULL,
+                answer TEXT NOT NULL DEFAULT '', sources TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL, finished_at TEXT, UNIQUE(owner,request_id));
+            CREATE INDEX IF NOT EXISTS report_chat_day ON report_chat_threads(day,updated_at);
+            CREATE INDEX IF NOT EXISTS report_chat_thread ON report_chat_turns(thread_id,created_at);
         ''')
         db.execute('BEGIN IMMEDIATE')
         if not db.execute("SELECT 1 FROM metadata WHERE name='legacy-import'").fetchone():
@@ -66,6 +77,13 @@ def read(day):
 def index():
     with connect() as db:
         return db.execute('SELECT day,revision FROM reports ORDER BY day DESC').fetchall()
+
+
+def read_revision(day,revision):
+    with connect() as db:
+        row=db.execute('SELECT payload FROM reports WHERE day=? AND revision=?',(day,revision)).fetchone()
+        if row is None:row=db.execute('SELECT payload FROM report_history WHERE day=? AND revision=? ORDER BY id DESC LIMIT 1',(day,revision)).fetchone()
+    return json.loads(row[0]) if row else None
 
 
 def save(value, replace=False):

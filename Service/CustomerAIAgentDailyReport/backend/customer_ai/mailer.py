@@ -1,6 +1,6 @@
 """Shared SMTP delivery. Secrets stay in the server credential store.
 
-One automatic attempt per consultation report date and recipient. A persisted
+One grouped message for pending recipients; one automatic attempt per report date/recipient. A persisted
 sending marker prevents restart/revision polling from resending uncertain mail.
 """
 from email.message import EmailMessage
@@ -81,7 +81,14 @@ def delivery_schema(db):
 
 def build_message(report,sender,recipient,message_id):
     from .summary_mail import build_summary_message
-    return build_summary_message(report,naver_sender(sender),recipient_address(recipient),message_id)
+    recipients=[recipient_address(value) for value in (recipient if isinstance(recipient,list) else [recipient])]
+    recipients=list(dict.fromkeys(recipients))
+    if not recipients:raise ValueError('수신 메일 주소를 등록해 주세요.')
+    message=build_summary_message(report,naver_sender(sender),recipients[0],message_id)
+    # BCC semantics: explicit SMTP envelope targets, no recipient list in wire headers.
+    # smtplib.send_message receives to_addrs separately; no Bcc header is needed.
+    message.replace_header('To',recipients[0] if len(recipients)==1 else 'undisclosed-recipients:;')
+    return message
 
 
 def transport(config,password):
@@ -266,42 +273,64 @@ class Mailer:
         finally:self.lock.release()
         self.start_due()
 
+    def release_claims(self,day,message_id,recipients):
+        # Only release this attempt's rows before SMTP submission; never delete final history.
+        if not recipients:return
+        with report_db.connect() as db:
+            db.executemany("DELETE FROM mail_deliveries WHERE day=? AND recipient=? AND message_id=? AND status='sending'",
+                           [(day,recipient,message_id) for recipient in recipients])
+
     def deliver(self,report,revision):
-        """Public for isolated tests; scheduler invokes only inside its single worker."""
+        """One message/SMTP submission for all recipients not yet attempted today."""
         try:config=validate(settings())
         except ValueError:return
         if not config['enabled'] or now().weekday()>=5:return
-        for recipient in config['recipients']:
-            # Recheck before each recipient: OFF/removal affects queued recipients.
-            try:current=validate(settings())
-            except ValueError:return
-            if not current['enabled'] or current['sender']!=config['sender']:return
-            if recipient not in current['recipients']:continue
-            message_id=make_msgid(domain=config['sender'].split('@')[-1]);day=str(report['date'])
-            with report_db.connect() as db:
-                delivery_schema(db)
-                inserted=db.execute('INSERT OR IGNORE INTO mail_deliveries(day,recipient,revision,status,message_id,updated_at) VALUES(?,?,?,?,?,?)',
-                                    (day,recipient,revision,'sending',message_id,now().isoformat())).rowcount
-            if not inserted:continue
-            smtp=None;submitted=False;status='failed';error=''
-            try:
-                message=build_message(report,config['sender'],recipient,message_id)
-                password=get_secret(secret_name(config))
-                smtp=transport(config,password)
-                submitted=True
-                refused=smtp.send_message(message,from_addr=config['sender'],to_addrs=[recipient])
-                if refused:raise smtplib.SMTPRecipientsRefused(refused)
-                status='sent'
-            except Exception as exc:
-                known_refusal=isinstance(exc,(smtplib.SMTPRecipientsRefused,smtplib.SMTPSenderRefused,smtplib.SMTPDataError))
-                status='uncertain' if submitted and not known_refusal else 'failed'
-                error=error_text(exc)
-                if status=='uncertain':error='발송 중 연결이 끊겨 수신 여부를 확인할 수 없습니다. 중복 방지를 위해 자동 재발송하지 않습니다.'
-            finally:
-                if smtp:
-                    try:smtp.quit()
-                    except Exception:smtp.close()
+        day=str(report['date']);message_id=make_msgid(domain=config['sender'].split('@')[-1])
+        pending=[]
+        # connect() holds BEGIN IMMEDIATE: concurrent workers cannot split/duplicate this batch.
+        with report_db.connect() as db:
+            delivery_schema(db)
+            for recipient in config['recipients']:
+                if db.execute('INSERT OR IGNORE INTO mail_deliveries(day,recipient,revision,status,message_id,updated_at) VALUES(?,?,?,?,?,?)',
+                              (day,recipient,revision,'sending',message_id,now().isoformat())).rowcount:
+                    pending.append(recipient)
+        if not pending:return
+        smtp=None;submitted=False;outcomes={}
+        try:
+            current=validate(settings())
+            if not current['enabled'] or current['sender']!=config['sender']:
+                self.release_claims(day,message_id,pending);pending=[];return
+            active=[recipient for recipient in pending if recipient in current['recipients']]
+            self.release_claims(day,message_id,[recipient for recipient in pending if recipient not in active]);pending=active
+            if not pending:return
+            password=get_secret(secret_name(config));smtp=transport(config,password)
+            # Respect OFF/removals while connecting, immediately before the single submission.
+            current=validate(settings())
+            if not current['enabled'] or current['sender']!=config['sender'] or now().weekday()>=5:
+                self.release_claims(day,message_id,pending);pending=[];return
+            active=[recipient for recipient in pending if recipient in current['recipients']]
+            self.release_claims(day,message_id,[recipient for recipient in pending if recipient not in active]);pending=active
+            if not pending:return
+            message=build_message(report,config['sender'],pending,message_id)
+            submitted=True
+            refused=smtp.send_message(message,from_addr=config['sender'],to_addrs=pending)
+            if not isinstance(refused,dict):raise TypeError('Unexpected SMTP result')
+            refused={str(recipient).casefold():reason for recipient,reason in refused.items()}
+            for recipient in pending:
+                outcomes[recipient]=('failed',error_text(smtplib.SMTPRecipientsRefused({recipient:refused[recipient]}))) if recipient in refused else ('sent','')
+        except Exception as exc:
+            known=isinstance(exc,(smtplib.SMTPRecipientsRefused,smtplib.SMTPSenderRefused,smtplib.SMTPDataError))
+            status='uncertain' if submitted and not known else 'failed'
+            error=error_text(exc)
+            if status=='uncertain':error='발송 중 연결이 끊겨 수신 여부를 확인할 수 없습니다. 중복 방지를 위해 자동 재발송하지 않습니다.'
+            outcomes={recipient:(status,error) for recipient in pending}
+        finally:
+            if smtp:
+                try:smtp.quit()
+                except Exception:smtp.close()
+            if outcomes:
                 with report_db.connect() as db:
-                    db.execute('UPDATE mail_deliveries SET status=?,error=?,updated_at=? WHERE day=? AND recipient=?',
-                               (status,error,now().isoformat(),day,recipient))
-
+                    timestamp=now().isoformat()
+                    for recipient,(status,error) in outcomes.items():
+                        db.execute("UPDATE mail_deliveries SET status=?,error=?,updated_at=? WHERE day=? AND recipient=? AND message_id=? AND status='sending'",
+                                   (status,error,timestamp,day,recipient,message_id))

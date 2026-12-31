@@ -57,7 +57,7 @@ class AiccJoinTests(unittest.TestCase):
         self.assertEqual(service.download({'id':[joined['id']],'kind':['aicc']})[0].read_bytes(),self.csv.read_bytes());self.assertTrue(service.download({'id':[joined['id']],'kind':['joined']})[0].is_file())
         run=service.new_run('2026-12-17','v5');service.process(run['id'],'join',False);self.assertEqual(service.repo.run(run['id'])['status'],'joined');service.close()
     def test_aicc_url_uses_yesterday_preset(self):
-        self.assertEqual(aicc_url('2026-12-16'),'https://aicccloud.lguplus.co.kr/portal/callagent/monitoring/all-conversations?preset=yesterday')
+        self.assertEqual(aicc_url('2026-12-16'),'https://aicccloud.lguplus.co.kr/portal/callagent/monitoring/all-conversations?preset=custom&startDate=2026-12-16&endDate=2026-12-17')
         with self.assertRaises(ValueError):aicc_url('2026-12-17','2026-12-16')
 
 if __name__=='__main__':unittest.main()

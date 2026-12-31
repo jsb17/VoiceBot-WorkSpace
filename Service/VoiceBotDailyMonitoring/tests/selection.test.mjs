@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {initialSelection,finishedSelection,selections} from '../frontend/selectionState.js';
+const today='2026-12-31',old={id:'old',day:'2026-12-23',version:'v9',status:'complete',stats:'{}'},current={...old,id:'today',day:today,version:'v12'};
+assert.equal(initialSelection(today,[old]).pickedDay,today);
+assert.equal(initialSelection(today,[old]).version,'');
+assert.equal(initialSelection(today,[current,old]).version,'v12');
+selections.set('daily',{day:old.day,version:old.version,id:old.id,pickedDay:old.day,pickedVersion:old.version});
+assert.equal(initialSelection(today,[current,old],selections.get('daily')).id,'old');
+assert.equal(finishedSelection([current,old],'today').pickedDay,today);
+assert.equal(finishedSelection([{...current,status:'reviewing'}],'today'),null);
+assert.equal(selections.has('manual'),false);
+console.log('Selection state checks passed');
